@@ -35,7 +35,7 @@ sudo dnf install git python3 gcc g++ gawk which bzip2 chrpath cpio \
 ### 2) Download the source
 
 ```sh
-git clone https://github.com/openbmc/openbmc
+git clone https://github.com/bexcran/openbmc.git
 cd openbmc
 ```
 
@@ -70,6 +70,18 @@ Once you know the target (e.g. romulus), source the `setup` script as follows:
 ```sh
 bitbake obmc-phosphor-image
 ```
+
+On successful build, the BMC image will be located in
+```
+tmp/deploy/images/<platform>/
+```
+as
+```
+obmc-phosphor-image-<platform>-<datetime>.static.mtd
+obmc-phosphor-image-<platform>-<datetime>.static.mtd.tar
+```
+
+where `<platform>` = altrad8, comhpcalt etc.
 
 Additional details can be found in the [docs](https://github.com/openbmc/docs)
 repository.
