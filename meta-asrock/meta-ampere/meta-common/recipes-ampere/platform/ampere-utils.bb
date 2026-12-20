@@ -8,7 +8,7 @@ SRC_URI = " \
            file://ampere_add_redfishevent.sh \
           "
 
-RDEPENDS:${PN} = "bash"
+RDEPENDS:${PN} = "bash journal-send"
 
 do_install() {
     install -d ${D}/usr/sbin

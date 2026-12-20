@@ -131,7 +131,7 @@ function set_boot_progress()
 
 function log_redfish_biosboot_ok_event()
 {
-	logger --journald << EOF
+	journal-send << EOF
 MESSAGE=
 PRIORITY=2
 SEVERITY=
@@ -144,7 +144,7 @@ function log_redfish_bios_panic_event()
 {
 	boot_state_str=$(get_boot_stage_string "$1" "$2")
 
-	logger --journald << EOF
+	journal-send << EOF
 MESSAGE=
 PRIORITY=2
 SEVERITY=

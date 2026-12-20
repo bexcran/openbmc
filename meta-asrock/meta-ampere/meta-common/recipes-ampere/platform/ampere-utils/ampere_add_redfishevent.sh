@@ -9,15 +9,8 @@ if [ -z "$registry" ]; then
 	exit
 fi
 
-# Check if logger exist. Do nothing if not exists
-if ! logger --help | grep journald
-then
-	echo "logger does not support the journald option. Skip log events for $registry $msgarg"
-	exit
-fi
-
 # Log events
-logger --journald << EOF
+journal-send << EOF
 MESSAGE=
 PRIORITY=
 SEVERITY=
