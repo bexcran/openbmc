@@ -1,0 +1,152 @@
+Subject: [PATCH] Fix the build with current compilers and sdbusplus
+
+Use the current sdbusplus type names, do not build the tests of the
+subprojects, and fix type mismatches in ampere-cpld-fwupdate.
+
+Upstream-Status: Pending
+---
+diff --git a/meson.build b/meson.build
+index 5310510..fb02431 100644
+--- a/meson.build
++++ b/meson.build
+@@ -3,7 +3,14 @@ project(
+     'cpp',
+     version: '1.0',
+     meson_version: '>=1.1.1',
+-    default_options: ['cpp_std=c++23'],
++    default_options: [
++        'cpp_std=c++23',
++        'stdplus:gtest=disabled',
++        'stdplus:tests=disabled',
++        'sdbusplus:tests=disabled',
++        'sdeventplus:tests=disabled',
++        'phosphor-logging:tests=disabled',
++    ],
+ )
+ 
+ cpp = meson.get_compiler('cpp')
+diff --git a/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp b/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp
+index ca7d7c4..1a7dc2f 100644
+--- a/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp
++++ b/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp
+@@ -370,7 +370,7 @@ u_int16_t curEventMask[NUMBER_OF_EVENTS] = {};
+ 
+ std::unique_ptr<sdbusplus::Timer> rasTimer __attribute__((init_priority(101)));
+ 
+-std::unique_ptr<sdbusplus::bus::match::match> hostStateMatch;
++std::unique_ptr<sdbusplus::bus::match_t> hostStateMatch;
+ 
+ /** @brief Update the RAS_UE Led group
+  *  @param[in] b - The Led state value
+@@ -1632,7 +1632,7 @@ static void handleHostStateMatch(
+         }
+     };
+ 
+-    hostStateMatch = std::make_unique<sdbusplus::bus::match::match>(
++    hostStateMatch = std::make_unique<sdbusplus::bus::match_t>(
+         static_cast<sdbusplus::bus::bus&>(*conn),
+         "type='signal',interface='org.freedesktop.DBus.Properties',member='"
+         "PropertiesChanged',arg0namespace='xyz.openbmc_project.State.Host'",
+diff --git a/subprojects/ampere-cpld-fwupdate/include/ast-jtag.h b/subprojects/ampere-cpld-fwupdate/include/ast-jtag.h
+index 5a80d09..4c925de 100644
+--- a/subprojects/ampere-cpld-fwupdate/include/ast-jtag.h
++++ b/subprojects/ampere-cpld-fwupdate/include/ast-jtag.h
+@@ -4,7 +4,7 @@
+ #include <stdint.h>
+ typedef uint8_t __u8;
+ typedef uint32_t __u32;
+-typedef uint64_t __u64;
++typedef unsigned long long __u64;
+ #include "jtag.h"
+ 
+ #define JTAG_DEVICE0 "/dev/jtag0"
+diff --git a/subprojects/ampere-cpld-fwupdate/meson.build b/subprojects/ampere-cpld-fwupdate/meson.build
+index 19b4b28..3cc5d76 100644
+--- a/subprojects/ampere-cpld-fwupdate/meson.build
++++ b/subprojects/ampere-cpld-fwupdate/meson.build
+@@ -1,6 +1,6 @@
+ project(
+     'ampere-cpld-fwupdate',
+-    'c',
++    'c', 'cpp',
+     default_options: [
+         'buildtype=debugoptimized',
+         'warning_level=3',
+diff --git a/subprojects/ampere-cpld-fwupdate/src/lattice.c b/subprojects/ampere-cpld-fwupdate/src/lattice.c
+index aaef1ca..921bd40 100644
+--- a/subprojects/ampere-cpld-fwupdate/src/lattice.c
++++ b/subprojects/ampere-cpld-fwupdate/src/lattice.c
+@@ -75,7 +75,7 @@ static cpld_intf_info_t cpld;
+ /*search the index of char in string*/
+ static int indexof(const char* str, const char* c)
+ {
+-    char* ptr = strstr(str, c);
++    char* ptr = (char*)strstr(str, c);
+     int index = 0;
+ 
+     if (ptr)
+diff --git a/subprojects/nmi-manager/meson.build b/subprojects/nmi-manager/meson.build
+index 5931cb0..010ca33 100644
+--- a/subprojects/nmi-manager/meson.build
++++ b/subprojects/nmi-manager/meson.build
+@@ -1,4 +1,8 @@
+-project('nmi-manager', 'cpp', version: '1.0', default_options: ['cpp_std=c++23'])
++project('nmi-manager',
++        'cpp',
++        version: '1.0',
++        meson_version: '>=1.1.1',
++        default_options: ['cpp_std=c++23'])
+ 
+ cpp = meson.get_compiler('cpp')
+ 
+diff --git a/subprojects/state-logger/ampere-state-logger.cpp b/subprojects/state-logger/ampere-state-logger.cpp
+index 4da76e1..a87f09d 100644
+--- a/subprojects/state-logger/ampere-state-logger.cpp
++++ b/subprojects/state-logger/ampere-state-logger.cpp
+@@ -33,7 +33,7 @@
+ #include <iostream>
+ #include <sstream>
+ 
+-inline static sdbusplus::bus::match::match startHostStateMonitor(
++inline static sdbusplus::bus::match_t startHostStateMonitor(
+     std::shared_ptr<sdbusplus::asio::connection> conn)
+ {
+     auto startEventMatcherCallback = [](sdbusplus::message::message& msg) {
+@@ -82,7 +82,7 @@ inline static sdbusplus::bus::match::match startHostStateMonitor(
+         }
+     };
+ 
+-    sdbusplus::bus::match::match startEventMatcher(
++    sdbusplus::bus::match_t startEventMatcher(
+         static_cast<sdbusplus::bus::bus&>(*conn),
+         "type='signal',interface='org.freedesktop.DBus.Properties',member='"
+         "PropertiesChanged',arg0namespace='xyz.openbmc_project.State.Host'",
+@@ -91,7 +91,7 @@ inline static sdbusplus::bus::match::match startHostStateMonitor(
+     return startEventMatcher;
+ }
+ 
+-inline static sdbusplus::bus::match::match startPowerGoodMonitor(
++inline static sdbusplus::bus::match_t startPowerGoodMonitor(
+     std::shared_ptr<sdbusplus::asio::connection> conn)
+ {
+     auto startEventMatcherCallback = [](sdbusplus::message::message& msg) {
+@@ -135,7 +135,7 @@ inline static sdbusplus::bus::match::match startPowerGoodMonitor(
+         }
+     };
+ 
+-    sdbusplus::bus::match::match startEventMatcher(
++    sdbusplus::bus::match_t startEventMatcher(
+         static_cast<sdbusplus::bus::bus&>(*conn),
+         "type='signal',interface='org.freedesktop.DBus.Properties',"
+         "member='PropertiesChanged',path='/org/openbmc/control/power0',"
+@@ -152,8 +152,8 @@ int main(int argc, char* argv[])
+     auto conn = std::make_shared<sdbusplus::asio::connection>(io);
+     auto server = sdbusplus::asio::object_server(conn);
+ 
+-    sdbusplus::bus::match::match hostStateMonitor = startHostStateMonitor(conn);
+-    sdbusplus::bus::match::match powerGoodMonitor = startPowerGoodMonitor(conn);
++    sdbusplus::bus::match_t hostStateMonitor = startHostStateMonitor(conn);
++    sdbusplus::bus::match_t powerGoodMonitor = startPowerGoodMonitor(conn);
+     io.run();
+ 
+     return 0;

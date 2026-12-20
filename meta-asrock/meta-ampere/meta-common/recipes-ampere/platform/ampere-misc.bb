@@ -24,6 +24,7 @@ DEPENDS += "i2c-tools"
 RDEPENDS:${PN} += "bash"
 
 SRC_URI = "git://github.com/ampere-openbmc/ampere-misc.git;protocol=https;branch=ampere"
+SRC_URI += "file://0001-Fix-the-build-with-current-compilers-and-sdbusplus.patch"
 SRCREV = "70c05a153d59a1d979b4acd73697594c0fd988be"
 
 PACKAGECONFIG = " state-logger ampere-cpld-fwupdate power-manager flash-utils"
