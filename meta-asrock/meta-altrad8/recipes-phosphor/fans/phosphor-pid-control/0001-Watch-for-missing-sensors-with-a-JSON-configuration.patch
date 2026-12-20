@@ -10,9 +10,11 @@ the sensors exist, the fans then stayed at the failsafe speed.
 
 Upstream-Status: Pending
 ---
+diff --git a/dbus/dbusconfiguration.cpp b/dbus/dbusconfiguration.cpp
+index e7b0ddc..490f2f1 100644
 --- a/dbus/dbusconfiguration.cpp
 +++ b/dbus/dbusconfiguration.cpp
-@@ -247,6 +247,27 @@
+@@ -247,6 +247,27 @@ int eventHandler(sd_bus_message* m, void* context, sd_bus_error*)
      return 1;
  }
  
@@ -40,7 +42,7 @@ Upstream-Status: Pending
  void createMatches(sdbusplus::bus_t& bus, boost::asio::steady_timer& timer)
  {
      // this is a list because the matches can't be moved
-@@ -271,15 +292,7 @@
+@@ -271,15 +292,7 @@ void createMatches(sdbusplus::bus_t& bus, boost::asio::steady_timer& timer)
                  interface + "'",
              eventHandler, &timer);
      }
@@ -57,9 +59,11 @@ Upstream-Status: Pending
  }
  
  /**
+diff --git a/dbus/dbusconfiguration.hpp b/dbus/dbusconfiguration.hpp
+index 73ffb07..b0a966a 100644
 --- a/dbus/dbusconfiguration.hpp
 +++ b/dbus/dbusconfiguration.hpp
-@@ -56,5 +56,13 @@
+@@ -56,5 +56,13 @@ bool init(sdbusplus::bus_t& bus, boost::asio::steady_timer& timer,
            std::map<int64_t, conf::PIDConf>& zoneConfig,
            std::map<int64_t, conf::ZoneConfig>& zoneDetailsConfig);
  
@@ -73,10 +77,12 @@ Upstream-Status: Pending
 +
  } // namespace dbus_configuration
  } // namespace pid_control
+diff --git a/main.cpp b/main.cpp
+index 8ac4e2d..e38afa0 100644
 --- a/main.cpp
 +++ b/main.cpp
-@@ -149,6 +149,14 @@
-             std::cerr << "Failed during building: " << e.what() << "\n";
+@@ -151,6 +151,14 @@ void restartControlLoops()
+             lg2::error("Failed during building: {ERROR}", "ERROR", e);
              exit(EXIT_FAILURE); /* fatal error. */
          }
 +
