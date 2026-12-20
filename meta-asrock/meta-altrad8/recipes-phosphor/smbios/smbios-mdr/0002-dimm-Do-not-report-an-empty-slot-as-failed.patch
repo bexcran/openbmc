@@ -1,0 +1,18 @@
+dimm: Do not report an empty slot as failed
+
+Functional=false makes Redfish show the empty slot with Critical health.
+
+Upstream-Status: Pending
+
+--- a/src/dimm.cpp
++++ b/src/dimm.cpp
+@@ -92,7 +92,8 @@
+     // If the size is 0, no memory device is installed in the socket.
+     const auto isDimmPresent = memoryInfo->size > 0;
+     present(isDimmPresent);
+-    functional(isDimmPresent);
++    // An empty slot has not failed: bmcweb shows anything else as Critical
++    functional(true);
+ 
+     dimmDeviceLocator(memoryInfo->bankLocator, memoryInfo->deviceLocator,
+                       memoryInfo->length, dataIn);

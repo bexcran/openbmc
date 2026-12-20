@@ -1,0 +1,50 @@
+{
+    "DIMM A1": {
+        "MemoryController": 0,
+        "Socket": 0,
+        "Slot": 0,
+        "Channel": 0
+    },
+    "DIMM B1": {
+        "MemoryController": 1,
+        "Socket": 0,
+        "Slot": 0,
+        "Channel": 1
+    },
+    "DIMM C1": {
+        "MemoryController": 2,
+        "Socket": 0,
+        "Slot": 0,
+        "Channel": 2
+    },
+    "DIMM D1": {
+        "MemoryController": 3,
+        "Socket": 0,
+        "Slot": 0,
+        "Channel": 3
+    },
+    "DIMM E1": {
+        "MemoryController": 4,
+        "Socket": 0,
+        "Slot": 0,
+        "Channel": 4
+    },
+    "DIMM F1": {
+        "MemoryController": 5,
+        "Socket": 0,
+        "Slot": 0,
+        "Channel": 5
+    },
+    "DIMM G1": {
+        "MemoryController": 6,
+        "Socket": 0,
+        "Slot": 0,
+        "Channel": 6
+    },
+    "DIMM H1": {
+        "MemoryController": 7,
+        "Socket": 0,
+        "Slot": 0,
+        "Channel": 7
+    }
+}
