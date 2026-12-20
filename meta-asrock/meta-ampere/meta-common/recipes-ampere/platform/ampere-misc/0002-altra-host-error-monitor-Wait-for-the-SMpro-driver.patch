@@ -1,0 +1,108 @@
+altra-host-error-monitor: Wait for the SMpro driver
+
+The SMpro driver can attach after the host state changes to Running. The
+program looked for it only once and threw an exception if it was missing.
+After the restart it waited for the host state to change again, so it recorded
+no host errors until the host was next turned off and on.
+
+Look for the driver each time the timer runs, and start the timer at launch.
+
+Upstream-Status: Pending
+
+--- a/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp	2026-12-20 12:14:28.880437070 -0700
++++ b/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp	2026-12-20 12:14:58.213761247 -0700
+@@ -1555,9 +1555,30 @@
+ 
+ static void getErrorsAndEvents()
+ {
++    static bool ready = false;
++    static bool reported = false;
+     std::string filePath;
+     u_int8_t index = 0;
+ 
++    /*
++     * The SMpro driver may attach a while after the host turns on. Look again
++     * each time the timer calls, instead of giving up.
++     */
++    if (!ready)
++    {
++        ready = ampere::utils::initHwmonRootPath();
++        if (!ready)
++        {
++            if (!reported)
++            {
++                lg2::info("SMPro error monitor is not there yet, waiting");
++                reported = true;
++            }
++            return;
++        }
++        lg2::info("Watching for host errors");
++    }
++
+     for (index = 0; index < NUMBER_OF_ERRORS; index++)
+     {
+         ErrorData data1 = errorTypeTable[index];
+@@ -1582,9 +1603,13 @@
+ static void handleHostStateMatch(
+     std::shared_ptr<sdbusplus::asio::connection>& conn)
+ {
+-    static bool firstOn = true;
+-
+     rasTimer = std::make_unique<sdbusplus::Timer>(getErrorsAndEvents);
++    /*
++     * The host may already be on, with no state change to come, if this program
++     * was restarted. Nothing is read until the SMpro driver is there, and the
++     * timer stops when the host is off.
++     */
++    rasTimer->start(std::chrono::microseconds(1200000), true);
+ 
+     auto startEventMatcherCallback = [](sdbusplus::message::message& msg) {
+         boost::container::flat_map<std::string, std::variant<std::string>>
+@@ -1611,15 +1636,6 @@
+             if (*variant == "xyz.openbmc_project.State.Host.HostState.Running")
+             {
+                 lg2::info("Host is turned on ");
+-                if (firstOn)
+-                {
+-                    firstOn = false;
+-                    if (!ampere::utils::initHwmonRootPath())
+-                    {
+-                        lg2::error("Failed to get Root Path of SMPro Hwmon\n");
+-                        throw std::exception{};
+-                    }
+-                }
+                 getErrorsAndEvents();
+                 rasTimer->start(std::chrono::microseconds(1200000), true);
+             }
+--- a/subprojects/altra-host-error-monitor/include/utils.hpp	2026-12-20 12:14:28.882802232 -0700
++++ b/subprojects/altra-host-error-monitor/include/utils.hpp	2026-12-20 12:14:58.213881128 -0700
+@@ -22,6 +22,7 @@
+ #include <nlohmann/json.hpp>
+ #include <phosphor-logging/lg2.hpp>
+ 
++#include <array>
+ #include <filesystem>
+ #include <fstream>
+ #include <functional>
+@@ -135,13 +136,19 @@
+ 
+ static bool initHwmonRootPath()
+ {
++    /* parse errmon path, once: this may be called until the path is there */
++    static const bool parsed = (parsePlatformConfiguration() == 0);
++    static const auto configuredDir = std::to_array(hwmonRootDir);
+     bool foundRootPath = false;
+ 
+-    /* parse errmon patch */
+-    parsePlatformConfiguration();
++    if (!parsed)
++    {
++        return false;
++    }
+ 
+     for (u_int8_t socket = 0; socket < NUM_SOCKET; socket++)
+     {
++        hwmonRootDir[socket] = configuredDir[socket];
+         auto path = fs::path(hwmonRootDir[socket]);
+         if (fs::exists(path) && fs::is_directory(path))
+         {
