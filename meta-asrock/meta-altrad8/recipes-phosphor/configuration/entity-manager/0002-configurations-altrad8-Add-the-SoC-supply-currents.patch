@@ -1,0 +1,37 @@
+configurations: altrad8: Add the SoC supply currents
+
+SMpro reports the output current of the five SoC and DIMM supplies.
+
+Upstream-Status: Pending
+
+--- a/configurations/asrock/altrad8.json
++++ b/configurations/asrock/altrad8.json
+@@ -874,6 +874,11 @@
+             "Address": "0x4f",
+             "Bus": "2",
+             "Labels": [
++                "iout1",
++                "iout2",
++                "iout3",
++                "iout4",
++                "iout5",
+                 "power1",
+                 "power2",
+                 "power3",
+@@ -1045,6 +1050,16 @@
+                 }
+             ],
+             "Type": "smpro_hwmon",
++            "iout1_Max": 400,
++            "iout1_Name": "CURR CORE VRD",
++            "iout2_Max": 150,
++            "iout2_Name": "CURR SOC VRD",
++            "iout3_Max": 150,
++            "iout3_Name": "CURR DIMM VRD1",
++            "iout4_Max": 150,
++            "iout4_Name": "CURR DIMM VRD2",
++            "iout5_Max": 100,
++            "iout5_Name": "CURR RCA VRD",
+             "power1_Name": "PWR CORE VRD",
+             "power2_Name": "PWR SOC IO",
+             "power3_Name": "PWR DIMM VRD1",
