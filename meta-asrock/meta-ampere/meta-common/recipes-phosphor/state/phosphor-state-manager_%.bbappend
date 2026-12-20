@@ -89,6 +89,7 @@ SRC_URI:append = " \
     file://phosphor-wait-power-off@.service \
     file://policy-chassis-poweron \
     file://policy-chassis-poweron@.service \
+    file://0001-host-reboot-Do-not-wait-for-the-host-start-target.patch \
     "
 
 RDEPENDS:${PN}:append = " bash"

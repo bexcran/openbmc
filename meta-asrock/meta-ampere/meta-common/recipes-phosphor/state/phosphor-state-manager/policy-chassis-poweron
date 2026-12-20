@@ -10,9 +10,16 @@ while [ $count -lt $RETRY ]; do
         systemctl restart "phosphor-discover-system-state@0.service"
         echo "Host0 doing Power Policy"
         exit 0
-    else
-        echo "Waiting for $TARGET_NAME to become active..."
     fi
+
+    # During a power cycle the target can be stopped again before it is seen
+    # here. Once the host is on, there is no power policy left to apply.
+    if [ "$(cat /run/openbmc/ps-pwr-ok 2>/dev/null)" == "1" ]; then
+        echo "Host0 is already on, no Power Policy to apply"
+        exit 0
+    fi
+
+    echo "Waiting for $TARGET_NAME to become active..."
     sleep 1
     count=$((count+1))
 done

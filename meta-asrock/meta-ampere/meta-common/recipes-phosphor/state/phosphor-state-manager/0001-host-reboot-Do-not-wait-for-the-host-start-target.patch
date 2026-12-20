@@ -1,0 +1,21 @@
+Subject: [PATCH] host-reboot: Do not wait for the host start target
+
+The host state manager starts the host as well, which cancels the job
+that host-reboot waits for. The service was then reported as failed after
+every successful power cycle.
+
+Upstream-Status: Pending
+---
+--- a/scripts/host-reboot
++++ b/scripts/host-reboot
+@@ -33,7 +33,9 @@
+ # host instance id is input parameter to function
+ function host_reboot()
+ {
+-    systemctl start obmc-host-startmin@"$1".target
++    # Do not wait for the target: the host state manager also starts the host,
++    # which cancels this job, and the cancellation would look like a failure.
++    systemctl start --no-block obmc-host-startmin@"$1".target
+ }
+ 
+ # This service is run as a part of a systemd target to reboot the host
