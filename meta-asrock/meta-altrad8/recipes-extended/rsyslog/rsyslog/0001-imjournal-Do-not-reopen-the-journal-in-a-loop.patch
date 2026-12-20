@@ -1,0 +1,36 @@
+imjournal: Do not reopen the journal in an endless loop
+
+Since 8.2606.0, imjournal closes and reopens the journal when
+sd_journal_wait() returns SD_JOURNAL_INVALIDATE. The first wait on a newly
+opened journal always returns that, so each reopen causes the next one and
+rsyslogd never goes idle. On an AST2500 it takes over a third of the CPU.
+
+Set up the watch and consume the first report right after reopening.
+
+Upstream-Status: Pending
+
+--- a/plugins/imjournal/imjournal.c
++++ b/plugins/imjournal/imjournal.c
+@@ -852,11 +852,22 @@
+ #define POLL_TIMEOUT 900000 /* timeout for poll is 900ms */
+ 
+ static rsRetVal reopenJournal(struct journalContext_s *journalContext) {
++    int r;
+     DEFiRet;
+ 
+     closeJournal(journalContext);
+     CHKiRet(openJournal(journalContext));
+ 
++    /* The first sd_journal_wait() on a new handle sets up its file watch and
++     * reports SD_JOURNAL_INVALIDATE at once, which would bring us straight back
++     * here, forever. Set up the watch and consume that first report now. The
++     * caller seeks to the saved position afterwards, so nothing is missed.
++     */
++    if ((r = sd_journal_get_fd(journalContext->j)) < 0 || (r = sd_journal_process(journalContext->j)) < 0) {
++        LogError(-r, RS_RET_ERR, "imjournal: cannot watch the reopened journal");
++        ABORT_FINALIZE(RS_RET_ERR);
++    }
++
+ finalize_it:
+     RETiRet;
+ }
