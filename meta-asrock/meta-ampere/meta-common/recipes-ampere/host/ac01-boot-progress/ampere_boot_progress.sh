@@ -118,7 +118,7 @@ function set_boot_progress()
 			;;
 
 		08)
-			if [[ "$uefi_code" =~ 0201* ]]; then
+			if [[ "$uefi_code" == 0201* ]]; then
 				update_boot_progress "PCIInit"
 			fi
 			;;
@@ -183,7 +183,8 @@ do
 	# Update current boot progress
 	boot_stage=${bg:2:2}
 	boot_status=${bg:0:2}
-	uefi_code=${bg:4}
+	# The driver swaps the bytes in each half of the code
+	uefi_code=${bg:6:2}${bg:4:2}${bg:10:2}${bg:8:2}
 	echo "Boot Progress = ${boot_stage} ${boot_status} ${uefi_code}"
 
 	# Log Boot Progress to dbus

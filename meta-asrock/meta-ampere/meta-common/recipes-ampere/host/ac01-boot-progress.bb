@@ -13,6 +13,8 @@ inherit obmc-phosphor-systemd
 DEPENDS += "systemd"
 RDEPENDS:${PN} += "libsystemd"
 RDEPENDS:${PN} += "bash"
+# The scripts use "logger --journald", which BusyBox does not have
+RDEPENDS:${PN} += "util-linux-logger"
 
 SRC_URI = " \
            file://ampere_boot_progress.sh \
