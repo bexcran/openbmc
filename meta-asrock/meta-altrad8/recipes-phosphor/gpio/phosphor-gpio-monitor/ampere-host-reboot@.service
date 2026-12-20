@@ -4,4 +4,6 @@ Description=Ampere Computing LLC host reset ACK
 [Service]
 Type=oneshot
 ExecStart=/usr/sbin/ampere_power_util.sh reset_ack
+# A reset starts a new boot: record its POST codes
+ExecStartPost=/bin/systemctl --no-block restart ampere-boot-progress.service
 SyslogIdentifier=ampere_host_reset_ack

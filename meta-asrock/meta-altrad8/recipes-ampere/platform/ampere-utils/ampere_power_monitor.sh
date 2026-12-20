@@ -117,6 +117,10 @@ while true; do
 		if [ -n "${last}" ]; then
 			clear=1
 		fi
+		# Record the POST codes of this boot, also one the BMC did not start
+		if [ "${value}" = "1" ]; then
+			systemctl --no-block start ampere-boot-progress.service
+		fi
 		# Try again on the next pass if the state managers did not accept it
 		if publish "${value}" 1; then
 			last="${value}"
