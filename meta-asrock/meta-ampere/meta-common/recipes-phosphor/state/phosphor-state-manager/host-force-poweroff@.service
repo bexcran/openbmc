@@ -1,6 +1,9 @@
 [Unit]
 Description=Host Force Power Off: %i
 After=obmc-host-stop-pre@%i.target
+# obmc-host-stop-pre may be active already: wait for a soft power off directly
+After=xyz.openbmc_project.Ipmi.Internal.SoftPowerOff.service
+After=host-graceful-poweroff@%i.service
 Before=obmc-host-stopping@%i.target
 Conflicts=obmc-host-startmin@%i.target
 

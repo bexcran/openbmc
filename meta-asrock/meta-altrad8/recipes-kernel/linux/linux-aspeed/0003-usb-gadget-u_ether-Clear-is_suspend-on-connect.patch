@@ -1,0 +1,26 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sat, 19 Dec 2026 17:05:00 -0700
+Subject: [PATCH] usb: gadget: u_ether: Clear is_suspend on connect
+
+gether_suspend() sets is_suspend even when the link is not connected, and
+ecm_disable() only calls gether_disconnect(), which clears it, if the data
+endpoints were enabled. If the host suspends or resets the bus after it
+configured the gadget but before it selected the data interface, the flag is
+still set when the link is connected later. eth_start_xmit() then returns
+NETDEV_TX_BUSY for every packet: the link is up and receives, but never sends.
+
+Seen with the AST2500 virtual hub when the host reboots.
+
+Upstream-Status: Pending
+---
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -1173,6 +1173,8 @@
+ 		dev->wrap = link->wrap;
+ 
+ 		spin_lock(&dev->lock);
++		/* May be left over from before the link was connected */
++		link->is_suspend = false;
+ 		dev->port_usb = link;
+ 		if (netif_running(dev->net)) {
+ 			if (link->open)

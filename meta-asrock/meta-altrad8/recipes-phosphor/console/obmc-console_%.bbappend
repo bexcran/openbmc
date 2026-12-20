@@ -25,11 +25,6 @@ SYSTEMD_SERVICE:${PN}:append = " \
                                 "
 
 
-SYSTEMD_SERVICE:${PN}:append = " obmc-console-ssh@2200.service \
-                obmc-console-ssh@2201.service \
-                obmc-console-ssh@2202.service \
-                "
-
 
 PACKAGECONFIG:append = " concurrent-servers"
 
@@ -43,4 +38,13 @@ do_install:append() {
 
     # Install the console client configurations
     install -m 0644 ${UNPACKDIR}/client.*.conf ${D}${sysconfdir}/${BPN}
+
+    # The [Install] section of obmc-console-ssh@.service is empty, so enabling
+    # an instance through the systemd preset does nothing. Link the instances
+    # into multi-user.target so that the SSH ports are opened at boot.
+    install -d ${D}${systemd_system_unitdir}/multi-user.target.wants
+    for port in ${CONSOLE_CLIENT}; do
+        ln -sf ../obmc-console-ssh@.service \
+            ${D}${systemd_system_unitdir}/multi-user.target.wants/obmc-console-ssh@${port}.service
+    done
 }

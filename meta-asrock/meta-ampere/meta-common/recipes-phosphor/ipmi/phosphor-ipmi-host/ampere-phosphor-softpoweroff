@@ -1,5 +1,9 @@
 #!/bin/bash
 # Usage of this utility
 echo "Trigger soft off the host."
-/usr/sbin/ampere_power_util.sh soft_off
-exit $?;
+if ! /usr/sbin/ampere_power_util.sh soft_off; then
+	# Not a failure of the shutdown target, which would make the state manager
+	# try to recover the host: host-force-poweroff turns the power off next.
+	echo "The host did not shut down, its power will be turned off."
+fi
+exit 0

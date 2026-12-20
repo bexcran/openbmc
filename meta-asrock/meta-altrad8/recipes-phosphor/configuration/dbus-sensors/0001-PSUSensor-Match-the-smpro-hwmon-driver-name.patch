@@ -1,0 +1,22 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sat, 19 Dec 2026 15:40:00 -0700
+Subject: [PATCH] PSUSensor: Match the smpro hwmon driver name
+
+Devices are matched against the name in /sys/class/hwmon/hwmonN/name. The Linux
+driver registers as "smpro_hwmon", not "smpro", so psusensor ignored it with
+"'smpro_hwmon' not found in sensor whitelist" and none of the SoC, DIMM and
+voltage regulator sensors were created.
+
+Upstream-Status: Pending
+---
+--- a/src/psu/PSUSensorMain.cpp
++++ b/src/psu/PSUSensorMain.cpp
+@@ -152,7 +152,7 @@
+     {"RAA229126", I2CDeviceType{"raa229126", true}},
+     {"RTQ6056", I2CDeviceType{"rtq6056", false}},
+     {"SBRMI", I2CDeviceType{"sbrmi", true}},
+-    {"smpro_hwmon", I2CDeviceType{"smpro", false}},
++    {"smpro_hwmon", I2CDeviceType{"smpro_hwmon", false}},
+     {"SY24655", I2CDeviceType{"sy24655", true}},
+     {"TDA38640", I2CDeviceType{"tda38640", true}},
+     {"TPS25990", I2CDeviceType{"tps25990", true}},

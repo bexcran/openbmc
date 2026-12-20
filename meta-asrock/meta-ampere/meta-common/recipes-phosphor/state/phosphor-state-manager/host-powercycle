@@ -13,7 +13,7 @@ get_host_status
 # Current power is ON, cycle do OFF to ON. If current power is OFF then do ON
 if [ "$host_status" == "on" ]; then
 
-    /usr/libexec/phosphor-state-manager/host-poweroff
+    /usr/libexec/phosphor-state-manager/host-force-poweroff
 
     # Set host state to off
     msg="Host system power is off"

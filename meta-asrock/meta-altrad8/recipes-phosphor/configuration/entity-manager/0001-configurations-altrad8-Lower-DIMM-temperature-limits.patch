@@ -1,0 +1,132 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sat, 19 Dec 2026 15:20:00 -0700
+Subject: [PATCH] configurations: altrad8: Lower the DIMM temperature limits
+
+DDR4 is specified for normal operation up to 85 degrees C. Report a warning at
+80 and a critical alarm at 85 instead of a critical alarm at 105.
+
+Upstream-Status: Pending
+---
+--- a/configurations/asrock/altrad8.json
++++ b/configurations/asrock/altrad8.json
+@@ -929,56 +929,112 @@
+                     "Label": "temp5",
+                     "Name": "upper critical",
+                     "Severity": 1,
+-                    "Value": 105
++                    "Value": 85
++                },
++                {
++                    "Direction": "greater than",
++                    "Label": "temp5",
++                    "Name": "upper non critical",
++                    "Severity": 0,
++                    "Value": 80
+                 },
+                 {
+                     "Direction": "greater than",
+                     "Label": "temp6",
+                     "Name": "upper critical",
+                     "Severity": 1,
+-                    "Value": 105
++                    "Value": 85
++                },
++                {
++                    "Direction": "greater than",
++                    "Label": "temp6",
++                    "Name": "upper non critical",
++                    "Severity": 0,
++                    "Value": 80
+                 },
+                 {
+                     "Direction": "greater than",
+                     "Label": "temp7",
+                     "Name": "upper critical",
+                     "Severity": 1,
+-                    "Value": 105
++                    "Value": 85
++                },
++                {
++                    "Direction": "greater than",
++                    "Label": "temp7",
++                    "Name": "upper non critical",
++                    "Severity": 0,
++                    "Value": 80
+                 },
+                 {
+                     "Direction": "greater than",
+                     "Label": "temp8",
+                     "Name": "upper critical",
+                     "Severity": 1,
+-                    "Value": 105
++                    "Value": 85
++                },
++                {
++                    "Direction": "greater than",
++                    "Label": "temp8",
++                    "Name": "upper non critical",
++                    "Severity": 0,
++                    "Value": 80
+                 },
+                 {
+                     "Direction": "greater than",
+                     "Label": "temp9",
+                     "Name": "upper critical",
+                     "Severity": 1,
+-                    "Value": 105
++                    "Value": 85
++                },
++                {
++                    "Direction": "greater than",
++                    "Label": "temp9",
++                    "Name": "upper non critical",
++                    "Severity": 0,
++                    "Value": 80
+                 },
+                 {
+                     "Direction": "greater than",
+                     "Label": "temp10",
+                     "Name": "upper critical",
+                     "Severity": 1,
+-                    "Value": 105
++                    "Value": 85
++                },
++                {
++                    "Direction": "greater than",
++                    "Label": "temp10",
++                    "Name": "upper non critical",
++                    "Severity": 0,
++                    "Value": 80
+                 },
+                 {
+                     "Direction": "greater than",
+                     "Label": "temp11",
+                     "Name": "upper critical",
+                     "Severity": 1,
+-                    "Value": 105
++                    "Value": 85
++                },
++                {
++                    "Direction": "greater than",
++                    "Label": "temp11",
++                    "Name": "upper non critical",
++                    "Severity": 0,
++                    "Value": 80
+                 },
+                 {
+                     "Direction": "greater than",
+                     "Label": "temp12",
+                     "Name": "upper critical",
+                     "Severity": 1,
+-                    "Value": 105
++                    "Value": 85
++                },
++                {
++                    "Direction": "greater than",
++                    "Label": "temp12",
++                    "Name": "upper non critical",
++                    "Severity": 0,
++                    "Value": 80
+                 },
+                 {
+                     "Direction": "greater than",

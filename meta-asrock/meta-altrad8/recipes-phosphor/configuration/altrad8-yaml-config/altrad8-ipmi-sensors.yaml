@@ -127,7 +127,8 @@
   sensorType: 0x02
   path: /xyz/openbmc_project/sensors/voltage/P0V6_VTT0123
   sensorReadingType: 0x01
-  multiplierM: 4
+  multiplierM: 5
+  rExp: -3
   unit: xyz.openbmc_project.Sensor.Value.Unit.Volts
   serviceInterface: org.freedesktop.DBus.Properties
   readingType: readingData
@@ -139,17 +140,18 @@
             type: double
 33:
     <<: *VOLTAGE_DEFAULTS
-    multiplierM: 3
-    rExp: -2
+    multiplierM: 5
+    rExp: -3
     path: /xyz/openbmc_project/sensors/voltage/P0V6_VTT4567
 34:
     <<: *VOLTAGE_DEFAULTS
-    multiplierM: 7
+    multiplierM: 8
+    rExp: -3
     path: /xyz/openbmc_project/sensors/voltage/P0V75_PCP_CPU
 35:
     <<: *VOLTAGE_DEFAULTS
-    multiplierM: 3
-    rExp: -2
+    multiplierM: 5
+    rExp: -3
     path: /xyz/openbmc_project/sensors/voltage/P0V85_VDDC_RCA
 36:
     <<: *VOLTAGE_DEFAULTS
@@ -158,7 +160,7 @@
     path: /xyz/openbmc_project/sensors/voltage/P0V8_VDDC_SOC
 37:
     <<: *VOLTAGE_DEFAULTS
-    multiplierM: 2
+    multiplierM: 6
     rExp: -2
     path: /xyz/openbmc_project/sensors/voltage/P12V
 38:
@@ -188,7 +190,7 @@
     path: /xyz/openbmc_project/sensors/voltage/P1V8_VDDH
 43:
     <<: *VOLTAGE_DEFAULTS
-    multiplierM: 1
+    multiplierM: 2
     rExp: -2
     path: /xyz/openbmc_project/sensors/voltage/P3V3
 44:
@@ -198,17 +200,17 @@
     path: /xyz/openbmc_project/sensors/voltage/P3V3_SOC
 45:
     <<: *VOLTAGE_DEFAULTS
-    multiplierM: 1
+    multiplierM: 3
     rExp: -2
     path: /xyz/openbmc_project/sensors/voltage/P5V
 46:
     <<: *VOLTAGE_DEFAULTS
-    multiplierM: 1
+    multiplierM: 3
     rExp: -2
     path: /xyz/openbmc_project/sensors/voltage/P5V_SB
 47:
     <<: *VOLTAGE_DEFAULTS
-    multiplierM: 1
+    multiplierM: 2
     rExp: -2
     path: /xyz/openbmc_project/sensors/voltage/VBAT
 48: &PWR_DEFAULTS

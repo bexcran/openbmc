@@ -1,0 +1,20 @@
+[Unit]
+Description=Publish host power state from the power supply power-good signal
+Wants=mapper-wait@-xyz-openbmc_project-state-chassis0.service
+After=mapper-wait@-xyz-openbmc_project-state-chassis0.service
+Wants=mapper-wait@-xyz-openbmc_project-state-host0.service
+After=mapper-wait@-xyz-openbmc_project-state-host0.service
+After=ampere-platform-init.service
+# The power restore policy must not run before the real state is known
+Before=phosphor-discover-system-state@0.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+ExecStart=/usr/sbin/ampere_power_monitor.sh
+Restart=always
+RestartSec=3
+SyslogIdentifier=ampere-power-monitor
+
+[Install]
+WantedBy=multi-user.target

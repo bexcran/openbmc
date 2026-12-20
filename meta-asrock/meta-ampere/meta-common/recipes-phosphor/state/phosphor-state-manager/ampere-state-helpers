@@ -10,8 +10,9 @@ get_host_status() {
 }
 
 set_gpio() {
-	gpio=$(gpiofind "$1")
-	gpioset "${gpio}"="$2"
+	# gpiofind prints "<chip> <offset>", which must be split into two arguments
+	# shellcheck disable=SC2046
+	gpioset $(gpiofind "$1")="$2"
 }
 
 add_sel() {

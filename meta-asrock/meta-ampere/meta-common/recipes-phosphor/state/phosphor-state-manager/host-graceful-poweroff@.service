@@ -1,5 +1,10 @@
 [Unit]
 Description=power off host:%i
+# phosphor-softpoweroff shuts the host down, and host-force-poweroff runs after
+# obmc-host-stop-pre
+After=xyz.openbmc_project.Ipmi.Internal.SoftPowerOff.service
+Wants=obmc-host-stop-pre@%i.target
+Before=obmc-host-stop-pre@%i.target
 
 [Service]
 Type=oneshot

@@ -1,0 +1,27 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sat, 19 Dec 2026 15:00:00 -0700
+Subject: [PATCH] hwmon: (smpro) Do not report absent sensors as -1 degrees C
+
+The SMpro returns 0xFFFF for the temperature of a device that is not present,
+such as a DIMM in an empty slot. smpro_is_visible() hides such channels, but
+only if the register already holds 0xFFFF when the driver is bound. If it only
+changes to 0xFFFF later, the channel stays visible and the sign extension of
+0xFFFF is reported as -1000 millidegrees.
+
+Return -ENODATA instead, so that userspace sees a missing sensor.
+
+Upstream-Status: Pending
+---
+--- a/drivers/hwmon/smpro-hwmon.c
++++ b/drivers/hwmon/smpro-hwmon.c
+@@ -224,6 +224,10 @@
+ 		return -EOPNOTSUPP;
+ 	}
+ 
++	/* Not present: smpro_is_visible() only sees this if it is set at probe */
++	if (value == 0xFFFF)
++		return -ENODATA;
++
+ 	*val = sign_extend32(value, 8) * 1000;
+ 	return 0;
+ }

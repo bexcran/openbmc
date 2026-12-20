@@ -3,19 +3,20 @@
 # shellcheck source=meta-asrock/meta-ampere/meta-common/recipes-phosphor/state/phosphor-state-manager/ampere-state-helpers
 source /usr/libexec/phosphor-state-manager/ampere-state-helpers
 
-/usr/sbin/ampere_power_util.sh shutdown_ack
+# phosphor-softpoweroff has asked the host to shut down and waited for it. Only
+# report the result here: if the host is still on, host-force-poweroff is next
+# and turns it off.
 get_host_status
 
 if [ "$host_status" == "off" ]
 then
-    echo "Power off success"
     msg="System power is off"
     echo "${msg}"
     add_sel "${msg}" "Info"
-    exit 0
 else
-    msg="Failed to set power off"
+    msg="Host did not shut down when asked"
     echo "${msg}"
     add_sel "${msg}" "Error"
-    exit 1
 fi
+
+exit 0

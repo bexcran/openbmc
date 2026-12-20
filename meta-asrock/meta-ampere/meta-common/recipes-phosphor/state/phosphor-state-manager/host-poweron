@@ -4,6 +4,14 @@
 # shellcheck source=meta-asrock/meta-ampere/meta-common/recipes-phosphor/state/phosphor-state-manager/ampere-state-helpers
 source /usr/libexec/phosphor-state-manager/ampere-state-helpers
 
+# control-power-n is the power button: pressing it while the host is running
+# asks the host to shut down.
+get_host_status
+if [ "$host_status" == "on" ]; then
+    echo "Host power is already on"
+    exit 0
+fi
+
 msg="Execute host power on"
 echo "${msg}"
 add_sel "${msg}" "Info"
@@ -12,13 +20,17 @@ set_gpio spi0-program-sel 1
 set_gpio ps-atx-on-n 0
 set_gpio bmc-ready 0
 set_gpio control-power-n 0
-sleep 0.2
+sleep 1
 set_gpio control-power-n 1
 
-# Wait for the host to power on
-sleep 2s
-
-get_host_status
+# Wait up to 30s for the power supply to report power good
+for _ in {1..30}; do
+    sleep 1
+    get_host_status
+    if [ "$host_status" == "on" ]; then
+        break
+    fi
+done
 
 if [ "$host_status" == "on" ]
 then

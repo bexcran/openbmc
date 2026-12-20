@@ -9,5 +9,7 @@ ConditionPathExists=!/lib/systemd/system/pldmSoftPowerOff.service
 [Service]
 Restart=no
 ExecStart=/usr/bin/phosphor-softpoweroff
+# If this is stopped early, a later shutdown must not be taken for this one
+ExecStopPost=/bin/rm -f /run/openbmc/host@0-softpoweroff /run/openbmc/host@0-softpoweroff-shutdown-ack
 SyslogIdentifier=phosphor-softpoweroff
 Type=oneshot

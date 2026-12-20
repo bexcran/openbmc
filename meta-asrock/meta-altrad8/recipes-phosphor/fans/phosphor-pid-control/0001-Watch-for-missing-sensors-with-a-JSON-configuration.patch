@@ -1,0 +1,92 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sat, 19 Dec 2026 17:05:00 -0700
+Subject: [PATCH] Watch for missing sensors with a JSON configuration
+
+With handle-missing-object-paths, a sensor that is not on D-Bus is built as
+failed, and the zone stays in failsafe mode until the control loops are built
+again. That happens when sensors are added if the configuration comes from
+D-Bus, but not if it comes from a JSON file. Since swampd usually starts before
+the sensors exist, the fans then stayed at the failsafe speed.
+
+Upstream-Status: Pending
+---
+--- a/dbus/dbusconfiguration.cpp
++++ b/dbus/dbusconfiguration.cpp
+@@ -247,6 +247,27 @@
+     return 1;
+ }
+ 
++void watchSensors(sdbusplus::bus_t& bus, boost::asio::steady_timer& timer)
++{
++    static std::list<sdbusplus::match> matches;
++
++    // this list only needs to be created once
++    if (!matches.empty())
++    {
++        return;
++    }
++
++    matches.emplace_back(
++        bus,
++        "type='signal',member='InterfacesAdded',arg0path='/xyz/openbmc_project/"
++        "sensors/'",
++        eventHandler, &timer);
++    matches.emplace_back(bus,
++                         "type='signal',member='InterfacesRemoved',arg0path='/"
++                         "xyz/openbmc_project/sensors/'",
++                         eventHandler, &timer);
++}
++
+ void createMatches(sdbusplus::bus_t& bus, boost::asio::steady_timer& timer)
+ {
+     // this is a list because the matches can't be moved
+@@ -271,15 +292,7 @@
+                 interface + "'",
+             eventHandler, &timer);
+     }
+-    matches.emplace_back(
+-        bus,
+-        "type='signal',member='InterfacesAdded',arg0path='/xyz/openbmc_project/"
+-        "sensors/'",
+-        eventHandler, &timer);
+-    matches.emplace_back(bus,
+-                         "type='signal',member='InterfacesRemoved',arg0path='/"
+-                         "xyz/openbmc_project/sensors/'",
+-                         eventHandler, &timer);
++    watchSensors(bus, timer);
+ }
+ 
+ /**
+--- a/dbus/dbusconfiguration.hpp
++++ b/dbus/dbusconfiguration.hpp
+@@ -56,5 +56,13 @@
+           std::map<int64_t, conf::PIDConf>& zoneConfig,
+           std::map<int64_t, conf::ZoneConfig>& zoneDetailsConfig);
+ 
++/**
++ * Rebuild the control loops when sensors appear on or disappear from D-Bus.
++ *
++ * @param bus - the sdbusplus connection to use
++ * @param timer - the timer to use
++ */
++void watchSensors(sdbusplus::bus_t& bus, boost::asio::steady_timer& timer);
++
+ } // namespace dbus_configuration
+ } // namespace pid_control
+--- a/main.cpp
++++ b/main.cpp
+@@ -149,6 +149,14 @@
+             std::cerr << "Failed during building: " << e.what() << "\n";
+             exit(EXIT_FAILURE); /* fatal error. */
+         }
++
++        if constexpr (HANDLE_MISSING_OBJECT_PATHS)
++        {
++            // A sensor that is not on D-Bus is built as failed: build it again
++            // when it appears.
++            static boost::asio::steady_timer sensorTimer(io);
++            dbus_configuration::watchSensors(modeControlBus, sensorTimer);
++        }
+     }
+     else
+     {
