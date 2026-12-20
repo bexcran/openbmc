@@ -1,0 +1,475 @@
+firmware: Show the progress of an update
+
+Show the real upload percentage, then whether the BMC is still checking the
+image, is down to write it, or is back. The old bar always filled in ten
+seconds, whatever the update was doing.
+
+Upstream-Status: Pending
+
+diff --git a/src/locales/en-US.json b/src/locales/en-US.json
+index 8bf7b28..70d704c 100644
+--- a/src/locales/en-US.json
++++ b/src/locales/en-US.json
+@@ -370,13 +370,22 @@
+                 "startUpdate": "Start update"
+             }
+         },
++        "progress": {
++            "elapsed": "{time} elapsed",
++            "uploading": "Uploading the image",
++            "preparing": "Checking the image",
++            "restarting": "Writing the image and restarting the BMC. This usually takes 7 to 10 minutes. Do not remove power.",
++            "done": "The BMC is back. Refresh the application and check the version.",
++            "failed": "The update failed. Check the event log.",
++            "timedOut": "The BMC has not come back after {minutes} minutes."
++        },
+         "modal": {
+             "switchImages": "Switch images",
+             "switchRunningImage": "Switch running image",
+             "switchRunningImageInfo": "A BMC reboot is required to run the backup image. The application might be unresponsive during this time.",
+             "switchRunningImageInfo2": "Are you sure you want to switch to the backup image ({backup})?",
+             "updateFirmwareInfo": "The BMC will reboot during the update process. The server cannot be powered on until the update is finished.",
+-            "updateFirmwareInfo2": "The running image ({running}) will be copied to backup. The backup image will be deleted.",
++            "updateFirmwareInfo2": "The running image ({running}) will be overwritten. This system has no backup image.",
+             "updateFirmwareInfo3": "Are you sure you want to proceed with the update?",
+             "updateFirmwareInfoDefault": "The new image will be uploaded and activated. After that, the BMC or host will reboot automatically to run from the new image."
+         },
+diff --git a/src/store/modules/Operations/FirmwareStore.js b/src/store/modules/Operations/FirmwareStore.js
+index 07ce606..16c985d 100644
+--- a/src/store/modules/Operations/FirmwareStore.js
++++ b/src/store/modules/Operations/FirmwareStore.js
+@@ -1,6 +1,12 @@
+ import api from '@/store/api';
+ import i18n from '@/i18n';
+ 
++const uploadProgressHandler =
++  (onProgress) =>
++  ({ loaded, total }) => {
++    if (total) onProgress?.(Math.round((loaded * 100) / total));
++  };
++
+ const FirmwareStore = {
+   namespaced: true,
+   state: {
+@@ -127,10 +133,11 @@ const FirmwareStore = {
+         console.log('Do not support firmware push update');
+       }
+     },
+-    async uploadFirmwareHttpPush({ state }, { image }) {
++    async uploadFirmwareHttpPush({ state }, { image, onProgress }) {
+       return await api
+         .post(state.httpPushUri, image, {
+           headers: { 'Content-Type': 'application/octet-stream' },
++          onUploadProgress: uploadProgressHandler(onProgress),
+         })
+         .catch((error) => {
+           console.log(error);
+@@ -141,7 +148,7 @@ const FirmwareStore = {
+     },
+     async uploadFirmwareMultipartHttpPush(
+       { state },
+-      { image, targets, forceUpdate, applyTime = 'Immediate' },
++      { image, targets, forceUpdate, applyTime = 'Immediate', onProgress },
+     ) {
+       const formData = new FormData();
+       formData.append('UpdateFile', image);
+@@ -159,6 +166,7 @@ const FirmwareStore = {
+       return await api
+         .post(state.multipartHttpPushUri, formData, {
+           headers: { 'Content-Type': 'multipart/form-data' },
++          onUploadProgress: uploadProgressHandler(onProgress),
+         })
+         .catch((error) => {
+           console.log(error);
+diff --git a/src/utilities/firmwareUpdateWatcher.js b/src/utilities/firmwareUpdateWatcher.js
+new file mode 100644
+index 0000000..f5d0fbe
+--- /dev/null
++++ b/src/utilities/firmwareUpdateWatcher.js
+@@ -0,0 +1,82 @@
++/**
++ * Follows a BMC update from the end of the upload until the BMC is back.
++ *
++ * The image is written to flash while the BMC shuts down, with its web server
++ * stopped, so the only signs are the update task, the BMC going away and the
++ * BMC coming back.
++ */
++export const POLL_MS = 5000;
++// The BMC is slow: a shorter silence can be a busy web server, not a restart
++export const MIN_DOWN_MS = 60 * 1000;
++export const PREPARE_LIMIT_MS = 5 * 60 * 1000;
++export const RESTART_LIMIT_MS = 20 * 60 * 1000;
++
++const FAILED_TASK_STATES = ['Exception', 'Killed', 'Cancelled'];
++
++/**
++ * @param {object} options
++ * @param {() => Promise<boolean>} options.isBmcUp
++ * @param {() => Promise<string|undefined>} options.getTaskState
++ * @param {(stage: 'preparing'|'restarting'|'done'|'failed'|'timedOut') => void}
++ *   options.onStage - called when the stage changes
++ * @returns {() => void} stops watching
++ */
++export function watchFirmwareUpdate({ isBmcUp, getTaskState, onStage }) {
++  const started = Date.now();
++  let downSince = null;
++  let stage = null;
++  let timerId = null;
++  let stopped = false;
++
++  const setStage = (next) => {
++    if (stage === next) return;
++    stage = next;
++    onStage(next);
++  };
++
++  const check = async () => {
++    const up = await isBmcUp();
++    if (stopped) return true;
++    const now = Date.now();
++
++    if (!up) {
++      downSince ??= now;
++      if (now - downSince >= RESTART_LIMIT_MS) {
++        setStage('timedOut');
++        return true;
++      }
++      setStage('restarting');
++      return false;
++    }
++
++    if (downSince !== null && now - downSince >= MIN_DOWN_MS) {
++      setStage('done');
++      return true;
++    }
++
++    downSince = null;
++    setStage('preparing');
++    const taskState = await getTaskState();
++    if (stopped) return true;
++    if (
++      FAILED_TASK_STATES.includes(taskState) ||
++      Date.now() - started >= PREPARE_LIMIT_MS
++    ) {
++      setStage('failed');
++      return true;
++    }
++    return false;
++  };
++
++  const poll = async () => {
++    const finished = await check();
++    if (!finished && !stopped) timerId = setTimeout(poll, POLL_MS);
++  };
++  setStage('preparing');
++  poll();
++
++  return () => {
++    stopped = true;
++    clearTimeout(timerId);
++  };
++}
+diff --git a/src/views/Operations/Firmware/FirmwareFormUpdate.vue b/src/views/Operations/Firmware/FirmwareFormUpdate.vue
+index 30aca15..8eed794 100644
+--- a/src/views/Operations/Firmware/FirmwareFormUpdate.vue
++++ b/src/views/Operations/Firmware/FirmwareFormUpdate.vue
+@@ -10,7 +10,7 @@
+         >
+           <form-file
+             id="image-file"
+-            :disabled="isPageDisabled"
++            :disabled="isPageDisabled || isUpdating"
+             :state="getValidationState(v$.file)"
+             aria-describedby="image-file-help-block"
+             @input="onFileUpload($event)"
+@@ -27,11 +27,16 @@
+           data-test-id="firmware-button-startUpdate"
+           type="submit"
+           variant="primary"
+-          :disabled="isPageDisabled"
++          :disabled="isPageDisabled || isUpdating"
+         >
+           {{ $t('pageFirmware.form.updateFirmware.startUpdate') }}
+         </b-btn>
+       </b-form>
++      <firmware-update-progress
++        v-if="stage"
++        :stage="stage"
++        :upload-percent="uploadPercent"
++      />
+     </div>
+ 
+     <!-- Modals -->
+@@ -44,16 +49,20 @@ import { required } from '@vuelidate/validators';
+ import { useVuelidate } from '@vuelidate/core';
+ 
+ import BVToastMixin from '@/components/Mixins/BVToastMixin';
+-import LoadingBarMixin, { loading } from '@/components/Mixins/LoadingBarMixin';
+ import VuelidateMixin from '@/components/Mixins/VuelidateMixin.js';
+ 
+ import FormFile from '@/components/Global/FormFile';
+ import ModalUpdateFirmware from './FirmwareModalUpdateFirmware';
+-import i18n from '@/i18n';
++import FirmwareUpdateProgress from './FirmwareUpdateProgress';
++import api from '@/store/api';
++import {
++  POLL_MS,
++  watchFirmwareUpdate,
++} from '@/utilities/firmwareUpdateWatcher';
+ 
+ export default {
+-  components: { FormFile, ModalUpdateFirmware },
+-  mixins: [BVToastMixin, LoadingBarMixin, VuelidateMixin],
++  components: { FirmwareUpdateProgress, FormFile, ModalUpdateFirmware },
++  mixins: [BVToastMixin, VuelidateMixin],
+   props: {
+     isPageDisabled: {
+       required: true,
+@@ -72,7 +81,8 @@ export default {
+   },
+   data() {
+     return {
+-      loading,
++      stage: null,
++      uploadPercent: 0,
+       showUpdateModal: false,
+       file: null,
+       isServerPowerOffRequired:
+@@ -86,39 +96,54 @@ export default {
+       },
+     };
+   },
++  computed: {
++    isUpdating() {
++      return ['uploading', 'preparing', 'restarting'].includes(this.stage);
++    },
++  },
+   created() {
+     this.$store.dispatch('firmware/getUpdateServiceSettings');
+   },
++  beforeUnmount() {
++    this.isUnmounted = true;
++    this.stopWatching?.();
++  },
+   methods: {
+     updateFirmware() {
+-      this.startLoader();
+-      const timerId = setTimeout(() => {
+-        this.endLoader();
+-        this.infoToast(
+-          i18n.global.t('pageFirmware.toast.verifyUpdateMessage'),
+-          {
+-            title: i18n.global.t('pageFirmware.toast.verifyUpdate'),
+-            refreshAction: true,
+-          },
+-        );
+-      }, 360000);
+-      this.infoToast(i18n.global.t('pageFirmware.toast.updateStartedMessage'), {
+-        title: i18n.global.t('pageFirmware.toast.updateStarted'),
+-        timestamp: true,
+-      });
+-      this.dispatchWorkstationUpload(timerId);
+-    },
+-    dispatchWorkstationUpload(timerId) {
++      this.stopWatching?.();
++      this.uploadPercent = 0;
++      this.stage = 'uploading';
+       this.$store
+         .dispatch('firmware/uploadFirmware', {
+           image: this.file,
++          onProgress: (percent) => (this.uploadPercent = percent),
+         })
++        .then((response) => this.watchUpdate(response?.data?.['@odata.id']))
+         .catch(({ message }) => {
+-          this.endLoader();
++          this.stage = null;
+           this.errorToast(message);
+-          clearTimeout(timerId);
+         });
+     },
++    watchUpdate(taskUri) {
++      if (this.isUnmounted) return;
++      this.stopWatching = watchFirmwareUpdate({
++        isBmcUp: () =>
++          fetch('/redfish/v1', {
++            cache: 'no-store',
++            signal: AbortSignal.timeout(POLL_MS),
++          })
++            .then(({ ok }) => ok)
++            .catch(() => false),
++        getTaskState: () =>
++          taskUri
++            ? api
++                .get(taskUri)
++                .then(({ data }) => data?.TaskState)
++                .catch(() => undefined)
++            : Promise.resolve(undefined),
++        onStage: (stage) => (this.stage = stage),
++      });
++    },
+     onSubmitUpload() {
+       this.v$.$touch();
+       if (this.v$.$invalid) return;
+diff --git a/src/views/Operations/Firmware/FirmwareUpdateProgress.vue b/src/views/Operations/Firmware/FirmwareUpdateProgress.vue
+new file mode 100644
+index 0000000..3129218
+--- /dev/null
++++ b/src/views/Operations/Firmware/FirmwareUpdateProgress.vue
+@@ -0,0 +1,81 @@
++<template>
++  <div class="mt-3" data-test-id="firmware-update-progress">
++    <p class="mb-1" role="status">{{ message }}</p>
++    <template v-if="isActive">
++      <b-progress :max="100" height="1.25rem">
++        <b-progress-bar
++          :value="percent"
++          :label="stage === 'uploading' ? `${percent}%` : ''"
++          :aria-label="message"
++        />
++      </b-progress>
++      <p class="mt-1 mb-0">
++        {{ $t('pageFirmware.progress.elapsed', { time: elapsedText }) }}
++      </p>
++    </template>
++  </div>
++</template>
++
++<script>
++import { RESTART_LIMIT_MS } from '@/utilities/firmwareUpdateWatcher';
++
++// Nothing reports progress while the BMC is down, so the bar shows the time
++// taken against the time an update normally needs
++const USUAL_RESTART_SECONDS = 540;
++
++export default {
++  props: {
++    stage: {
++      type: String,
++      required: true,
++    },
++    uploadPercent: {
++      type: Number,
++      default: 0,
++    },
++  },
++  data() {
++    return {
++      now: Date.now(),
++      stageStarted: Date.now(),
++      intervalId: null,
++    };
++  },
++  computed: {
++    isActive() {
++      return ['uploading', 'preparing', 'restarting'].includes(this.stage);
++    },
++    elapsedSeconds() {
++      return Math.max(0, Math.floor((this.now - this.stageStarted) / 1000));
++    },
++    elapsedText() {
++      const seconds = String(this.elapsedSeconds % 60).padStart(2, '0');
++      return `${Math.floor(this.elapsedSeconds / 60)}:${seconds}`;
++    },
++    percent() {
++      if (this.stage === 'uploading') return this.uploadPercent;
++      if (this.stage === 'preparing') return 0;
++      return Math.min(
++        95,
++        Math.round((this.elapsedSeconds * 100) / USUAL_RESTART_SECONDS),
++      );
++    },
++    message() {
++      return this.$t(`pageFirmware.progress.${this.stage}`, {
++        minutes: RESTART_LIMIT_MS / 60000,
++      });
++    },
++  },
++  watch: {
++    stage() {
++      this.now = this.stageStarted = Date.now();
++    },
++  },
++  created() {
++    this.intervalId = setInterval(() => (this.now = Date.now()), 1000);
++  },
++  beforeUnmount() {
++    clearInterval(this.intervalId);
++  },
++};
++</script>
+diff --git a/tests/unit/Utilities/firmwareUpdateWatcher.spec.js b/tests/unit/Utilities/firmwareUpdateWatcher.spec.js
+new file mode 100644
+index 0000000..7d5db65
+--- /dev/null
++++ b/tests/unit/Utilities/firmwareUpdateWatcher.spec.js
+@@ -0,0 +1,70 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import {
++  watchFirmwareUpdate,
++  PREPARE_LIMIT_MS,
++  RESTART_LIMIT_MS,
++} from '@/utilities/firmwareUpdateWatcher';
++
++describe('watchFirmwareUpdate', () => {
++  let up, taskState, stages, stop;
++  const minutes = (count) => vi.advanceTimersByTimeAsync(count * 60000);
++
++  beforeEach(() => {
++    vi.useFakeTimers();
++    up = true;
++    taskState = 'Running';
++    stages = [];
++    stop = watchFirmwareUpdate({
++      isBmcUp: async () => up,
++      getTaskState: async () => taskState,
++      onStage: (stage) => stages.push(stage),
++    });
++  });
++  afterEach(() => {
++    stop();
++    vi.useRealTimers();
++  });
++
++  it('follows an update until the BMC is back', async () => {
++    await minutes(1);
++    taskState = 'Completed';
++    up = false;
++    await minutes(8);
++    up = true;
++    await minutes(1);
++    expect(stages).toEqual(['preparing', 'restarting', 'done']);
++  });
++
++  it('does not take a short silence for a restart', async () => {
++    up = false;
++    await minutes(0.5);
++    up = true;
++    await minutes(0.5);
++    expect(stages).toEqual(['preparing', 'restarting', 'preparing']);
++  });
++
++  it('reports a failed task', async () => {
++    taskState = 'Exception';
++    await minutes(1);
++    expect(stages).toEqual(['preparing', 'failed']);
++  });
++
++  it('reports a BMC that never restarts', async () => {
++    taskState = 'Completed';
++    await vi.advanceTimersByTimeAsync(PREPARE_LIMIT_MS + 10000);
++    expect(stages).toEqual(['preparing', 'failed']);
++  });
++
++  it('gives up on a BMC that does not come back', async () => {
++    up = false;
++    await vi.advanceTimersByTimeAsync(RESTART_LIMIT_MS + 10000);
++    expect(stages).toEqual(['preparing', 'restarting', 'timedOut']);
++  });
++
++  it('stops when told to', async () => {
++    stop();
++    up = false;
++    await minutes(5);
++    expect(stages).toEqual(['preparing']);
++  });
++});

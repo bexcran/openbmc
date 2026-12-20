@@ -1,0 +1,310 @@
+firmware: Remove the backup image
+
+The board has one flash chip, so there is never a backup image.
+
+Upstream-Status: Inappropriate [board specific]
+
+diff --git a/src/views/Operations/Firmware/Firmware.vue b/src/views/Operations/Firmware/Firmware.vue
+index 50f5339..5b108ab 100644
+--- a/src/views/Operations/Firmware/Firmware.vue
++++ b/src/views/Operations/Firmware/Firmware.vue
+@@ -26,10 +26,7 @@
+     <b-row>
+       <b-col xl="10">
+         <!-- BMC Firmware -->
+-        <bmc-cards
+-          :is-page-disabled="isPageDisabled"
+-          :is-server-off="isServerOff"
+-        />
++        <bmc-cards />
+ 
+         <!-- Bios Firmware -->
+         <bios-cards v-if="!isSingleFileUploadEnabled" />
+diff --git a/src/views/Operations/Firmware/FirmwareAlertServerPower.vue b/src/views/Operations/Firmware/FirmwareAlertServerPower.vue
+index 08e4ae9..2802b4b 100644
+--- a/src/views/Operations/Firmware/FirmwareAlertServerPower.vue
++++ b/src/views/Operations/Firmware/FirmwareAlertServerPower.vue
+@@ -13,9 +13,6 @@
+           {{ $t('pageFirmware.alert.serverMustBePoweredOffTo') }}
+         </p>
+         <ul class="m-0">
+-          <li>
+-            {{ $t('pageFirmware.alert.switchRunningAndBackupImages') }}
+-          </li>
+           <li>
+             {{ $t('pageFirmware.alert.updateFirmware') }}
+           </li>
+diff --git a/src/views/Operations/Firmware/FirmwareCardsBios.vue b/src/views/Operations/Firmware/FirmwareCardsBios.vue
+index 2e0e91f..f9322ea 100644
+--- a/src/views/Operations/Firmware/FirmwareCardsBios.vue
++++ b/src/views/Operations/Firmware/FirmwareCardsBios.vue
+@@ -15,30 +15,6 @@
+           </dl>
+         </b-card>
+       </b-col>
+-
+-      <!-- Backup image -->
+-      <b-col class="mb-3">
+-        <b-card class="h-100">
+-          <template #header>
+-            <p class="fw-bold m-0">
+-              {{ $t('pageFirmware.cardTitleBackup') }}
+-            </p>
+-          </template>
+-          <dl class="mb-0">
+-            <dt>{{ $t('pageFirmware.cardBodyVersion') }}</dt>
+-            <dd class="mb-0">
+-              <status-icon v-if="showBackupImageStatus" status="danger" />
+-              <span
+-                v-if="showBackupImageStatus"
+-                class="visually-hidden-focusable"
+-              >
+-                {{ backupStatus }}
+-              </span>
+-              {{ backupVersion }}
+-            </dd>
+-          </dl>
+-        </b-card>
+-      </b-col>
+     </b-row>
+   </page-section>
+ </template>
+@@ -52,29 +28,9 @@ export default {
+     running() {
+       return this.$store.getters['firmware/activeBiosFirmware'];
+     },
+-    backup() {
+-      return this.$store.getters['firmware/backupBiosFirmware'];
+-    },
+     runningVersion() {
+       return this.running?.version || '--';
+     },
+-    backupVersion() {
+-      return this.backup?.version || '--';
+-    },
+-    backupStatus() {
+-      return this.backup?.status || null;
+-    },
+-    showBackupImageStatus() {
+-      return (
+-        this.backupStatus === 'Critical' || this.backupStatus === 'Warning'
+-      );
+-    },
+   },
+ };
+ </script>
+-
+-<style lang="scss" scoped>
+-.page-section {
+-  margin-top: -$spacer * 1.5;
+-}
+-</style>
+diff --git a/src/views/Operations/Firmware/FirmwareCardsBmc.vue b/src/views/Operations/Firmware/FirmwareCardsBmc.vue
+index ea5d187..a7bf35a 100644
+--- a/src/views/Operations/Firmware/FirmwareCardsBmc.vue
++++ b/src/views/Operations/Firmware/FirmwareCardsBmc.vue
+@@ -16,84 +16,17 @@
+             </dl>
+           </b-card>
+         </b-col>
+-
+-        <!-- Backup image -->
+-        <b-col class="mb-3">
+-          <b-card class="h-100">
+-            <template #header>
+-              <p class="fw-bold m-0">
+-                {{ $t('pageFirmware.cardTitleBackup') }}
+-              </p>
+-            </template>
+-            <dl>
+-              <dt>{{ $t('pageFirmware.cardBodyVersion') }}</dt>
+-              <dd>
+-                <status-icon v-if="showBackupImageStatus" status="danger" />
+-                <span
+-                  v-if="showBackupImageStatus"
+-                  class="visually-hidden-focusable"
+-                >
+-                  {{ backupStatus }}
+-                </span>
+-                {{ backupVersion }}
+-              </dd>
+-            </dl>
+-            <b-btn
+-              v-if="!switchToBackupImageDisabled"
+-              data-test-id="firmware-button-switchToRunning"
+-              variant="link"
+-              size="sm"
+-              class="py-0 px-1 mt-2"
+-              :disabled="isPageDisabled || !backup || !isServerOff"
+-              @click="showSwitchToRunning = true"
+-            >
+-              <icon-switch class="d-none d-sm-inline-block" />
+-              {{ $t('pageFirmware.cardActionSwitchToRunning') }}
+-            </b-btn>
+-          </b-card>
+-        </b-col>
+       </b-row>
+     </page-section>
+-    <modal-switch-to-running
+-      v-model="showSwitchToRunning"
+-      :backup="backupVersion"
+-      @ok="switchToRunning"
+-    />
+   </div>
+ </template>
+ 
+ <script>
+-import IconSwitch from '@carbon/icons-vue/es/arrows--horizontal/20';
+ import PageSection from '@/components/Global/PageSection';
+-import LoadingBarMixin, { loading } from '@/components/Mixins/LoadingBarMixin';
+-import BVToastMixin from '@/components/Mixins/BVToastMixin';
+-
+-import ModalSwitchToRunning from './FirmwareModalSwitchToRunning';
+ import i18n from '@/i18n';
+ 
+ export default {
+-  components: { IconSwitch, ModalSwitchToRunning, PageSection },
+-  mixins: [BVToastMixin, LoadingBarMixin],
+-  props: {
+-    isPageDisabled: {
+-      required: true,
+-      type: Boolean,
+-      default: false,
+-    },
+-    isServerOff: {
+-      required: true,
+-      type: Boolean,
+-      default: false,
+-    },
+-  },
+-  data() {
+-    return {
+-      loading,
+-      switchToBackupImageDisabled:
+-        import.meta.env.VITE_SWITCH_TO_BACKUP_IMAGE_DISABLED === 'true',
+-      showSwitchToRunning: false,
+-    };
+-  },
++  components: { PageSection },
+   computed: {
+     isSingleFileUploadEnabled() {
+       return this.$store.getters['firmware/isSingleFileUploadEnabled'];
+@@ -107,54 +40,9 @@ export default {
+     running() {
+       return this.$store.getters['firmware/activeBmcFirmware'];
+     },
+-    backup() {
+-      return this.$store.getters['firmware/backupBmcFirmware'];
+-    },
+     runningVersion() {
+       return this.running?.version || '--';
+     },
+-    backupVersion() {
+-      return this.backup?.version || '--';
+-    },
+-    backupStatus() {
+-      return this.backup?.status || null;
+-    },
+-    showBackupImageStatus() {
+-      return (
+-        this.backupStatus === 'Critical' || this.backupStatus === 'Warning'
+-      );
+-    },
+-  },
+-  methods: {
+-    switchToRunning() {
+-      this.startLoader();
+-      const timerId = setTimeout(() => {
+-        this.endLoader();
+-        this.infoToast(
+-          i18n.global.t('pageFirmware.toast.verifySwitchMessage'),
+-          {
+-            title: i18n.global.t('pageFirmware.toast.verifySwitch'),
+-            refreshAction: true,
+-          },
+-        );
+-      }, 60000);
+-
+-      this.$store
+-        .dispatch('firmware/switchBmcFirmwareAndReboot')
+-        .then(() =>
+-          this.infoToast(
+-            i18n.global.t('pageFirmware.toast.rebootStartedMessage'),
+-            {
+-              title: i18n.global.t('pageFirmware.toast.rebootStarted'),
+-            },
+-          ),
+-        )
+-        .catch(({ message }) => {
+-          this.errorToast(message);
+-          clearTimeout(timerId);
+-          this.endLoader();
+-        });
+-    },
+   },
+ };
+ </script>
+diff --git a/src/views/Operations/Firmware/FirmwareModalSwitchToRunning.vue b/src/views/Operations/Firmware/FirmwareModalSwitchToRunning.vue
+deleted file mode 100644
+index 9709479..0000000
+--- a/src/views/Operations/Firmware/FirmwareModalSwitchToRunning.vue
++++ /dev/null
+@@ -1,32 +0,0 @@
+-<template>
+-  <b-modal
+-    id="modal-switch-to-running"
+-    :ok-title="$t('pageFirmware.modal.switchImages')"
+-    :cancel-title="$t('global.action.cancel')"
+-    :title="$t('pageFirmware.modal.switchRunningImage')"
+-    @ok="$emit('ok')"
+-  >
+-    <p>
+-      {{ $t('pageFirmware.modal.switchRunningImageInfo') }}
+-    </p>
+-    <p class="m-0">
+-      {{
+-        $t('pageFirmware.modal.switchRunningImageInfo2', {
+-          backup,
+-        })
+-      }}
+-    </p>
+-  </b-modal>
+-</template>
+-
+-<script>
+-export default {
+-  props: {
+-    backup: {
+-      type: String,
+-      required: true,
+-    },
+-  },
+-  emits: ['ok'],
+-};
+-</script>
+diff --git a/src/views/Overview/OverviewFirmware.vue b/src/views/Overview/OverviewFirmware.vue
+index 3713d2d..a829ba1 100644
+--- a/src/views/Overview/OverviewFirmware.vue
++++ b/src/views/Overview/OverviewFirmware.vue
+@@ -8,8 +8,6 @@
+         <dl>
+           <dt>{{ $t('pageOverview.runningVersion') }}</dt>
+           <dd>{{ dataFormatter(runningVersion) }}</dd>
+-          <dt>{{ $t('pageOverview.backupVersion') }}</dt>
+-          <dd>{{ dataFormatter(backupVersion) }}</dd>
+         </dl>
+       </b-col>
+       <b-col sm="6">
+@@ -36,12 +34,6 @@ export default {
+   computed: {
+     ...mapState({
+       server: (state) => state.system.systems[0],
+-      backupBmcFirmware() {
+-        return this.$store.getters['firmware/backupBmcFirmware'];
+-      },
+-      backupVersion() {
+-        return this.backupBmcFirmware?.version;
+-      },
+       activeBmcFirmware() {
+         return this.$store.getters[`firmware/activeBmcFirmware`];
+       },

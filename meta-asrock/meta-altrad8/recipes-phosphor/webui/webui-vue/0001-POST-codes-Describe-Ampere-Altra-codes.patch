@@ -1,0 +1,280 @@
+POST codes: Describe Ampere Altra codes
+
+Show in English what each Altra boot stage and EDK2 status code means.
+
+Upstream-Status: Inappropriate [board specific]
+
+diff --git a/src/locales/en-US.json b/src/locales/en-US.json
+index 27cb5e4..8bf7b28 100644
+--- a/src/locales/en-US.json
++++ b/src/locales/en-US.json
+@@ -699,6 +699,7 @@
+         "table": {
+             "created": "Created",
+             "bootCount": "Boot count",
++            "description": "Description",
+             "postCode": "POST code",
+             "searchLogs": "Search logs",
+             "timeStampOffset": "Time stamp offset"
+diff --git a/src/store/modules/Logs/PostCodeLogsStore.js b/src/store/modules/Logs/PostCodeLogsStore.js
+index 9642ee4..d35dfde 100644
+--- a/src/store/modules/Logs/PostCodeLogsStore.js
++++ b/src/store/modules/Logs/PostCodeLogsStore.js
+@@ -1,5 +1,6 @@
+ import api from '@/store/api';
+ import i18n from '@/i18n';
++import { describePostCode } from '@/utilities/altraPostCode';
+ 
+ const PostCodeLogsStore = {
+   namespaced: true,
+@@ -27,6 +28,7 @@ const PostCodeLogsStore = {
+               bootCount: MessageArgs[0],
+               timeStampOffset: MessageArgs[1],
+               postCode: MessageArgs[2],
++              description: describePostCode(MessageArgs[2]),
+               uri: AdditionalDataURI,
+             };
+           });
+diff --git a/src/utilities/altraPostCode.js b/src/utilities/altraPostCode.js
+new file mode 100644
+index 0000000..05beba7
+--- /dev/null
++++ b/src/utilities/altraPostCode.js
+@@ -0,0 +1,179 @@
++/**
++ * Describes the POST codes of Ampere Altra hosts in English.
++ *
++ * ampere_boot_progress.sh logs "0x", the boot stage (1 byte), its status
++ * (1 byte) and a 4-byte code, which from UEFI is an EDK2 status code
++ * (MdePkg/Include/Pi/PiStatusCode.h).
++ */
++
++const STAGES = {
++  0x00: 'System management processor',
++  0x01: 'Power management processor',
++  0x02: 'Trusted firmware, first stage (BL1)',
++  0x03: 'Memory initialization',
++  0x04: 'Memory training',
++  0x05: 'Trusted firmware, second stage (BL2)',
++  0x06: 'Trusted firmware, runtime (BL31)',
++  0x07: 'Secure operating system (BL32)',
++  0x08: 'UEFI',
++  0x09: 'Operating system',
++};
++
++const STATUSES = {
++  0x00: 'not started',
++  0x01: 'started',
++  0x02: 'finished',
++  0x03: 'failed',
++  0xff: 'not used on this system',
++};
++
++const STATUS_FAILED = 0x03;
++
++const STAGE_STATUSES = {
++  0x09: {
++    0x01: 'choosing a boot device',
++    0x02: 'started',
++    0x03: 'failed to start',
++  },
++};
++
++// Class and subclass: the upper 16 bits of the code
++const SUBCLASSES = {
++  0x0000: 'processor',
++  0x0001: 'host processor',
++  0x0002: 'firmware processor',
++  0x0003: 'I/O processor',
++  0x0004: 'cache',
++  0x0005: 'memory',
++  0x0006: 'chipset',
++  0x0100: 'peripheral',
++  0x0101: 'keyboard',
++  0x0102: 'mouse',
++  0x0103: 'local console',
++  0x0104: 'remote console',
++  0x0105: 'serial port',
++  0x0106: 'parallel port',
++  0x0107: 'fixed storage',
++  0x0108: 'removable storage',
++  0x0109: 'audio input',
++  0x010a: 'audio output',
++  0x010b: 'display',
++  0x010c: 'network',
++  0x010d: 'docking',
++  0x010e: 'TPM',
++  0x0200: 'I/O bus',
++  0x0201: 'PCI bus',
++  0x0202: 'USB bus',
++  0x0203: 'InfiniBand bus',
++  0x0204: 'AGP bus',
++  0x0205: 'PC Card bus',
++  0x0206: 'LPC bus',
++  0x0207: 'SCSI bus',
++  0x0208: 'ATA bus',
++  0x0209: 'Fibre Channel bus',
++  0x020a: 'IP network',
++  0x020b: 'SMBus',
++  0x020c: 'I2C bus',
++  0x0300: 'software',
++  0x0301: 'security phase (SEC)',
++  0x0302: 'early initialization (PEI)',
++  0x0303: 'early initialization (PEI) module',
++  0x0304: 'driver phase (DXE)',
++  0x0305: 'boot driver',
++  0x0306: 'runtime driver',
++  0x0307: 'management mode driver',
++  0x0308: 'UEFI application',
++  0x0309: 'operating system loader',
++  0x030a: 'runtime',
++  0x030f: 'early initialization (PEI) service',
++  0x0310: 'boot service',
++  0x0311: 'runtime service',
++  0x0312: 'driver phase (DXE) service',
++  0x0314: 'processor exception',
++};
++
++// Operations that mean the same in every software subclass
++const SOFTWARE_OPERATIONS = {
++  0x0000: 'initializing',
++  0x0001: 'loading',
++  0x0002: 'initialization started',
++  0x0003: 'initialization finished',
++  0x0004: 'authentication started',
++  0x0005: 'authentication finished',
++  0x0006: 'waiting for input',
++  0x0007: 'user setup',
++};
++
++// Complete codes, for operations that depend on the subclass
++const CODES = {
++  0x02010000: 'PCI bus: initializing',
++  0x02011000: 'PCI bus: enumeration started',
++  0x02011001: 'PCI bus: assigning bus numbers',
++  0x02011002: 'PCI bus: assigning resources',
++  0x02011004: 'PCI bus: hot-plug',
++  0x03021000: 'early initialization (PEI) started',
++  0x03021001: 'early initialization (PEI) finished',
++  0x03021002: 'returned to early initialization (PEI)',
++  0x03031000: 'firmware recovery started',
++  0x03031001: 'firmware update capsule loaded',
++  0x03031002: 'firmware update capsule started',
++  0x03041000: 'driver phase (DXE) started',
++  0x03041001: 'driver phase (DXE) finished, choosing a boot device',
++  0x03041002: 'returned to driver phase (DXE)',
++  0x03041003: 'starting a driver',
++  0x03041004: 'core drivers ready',
++  0x03051001: 'ready to boot',
++  0x03051002: 'legacy boot',
++  0x03051003: 'handing over to the operating system',
++  0x03051004: 'switching to virtual addresses',
++  0x03051005: 'loading settings',
++  0x03051006: 'tidying settings storage',
++  0x03051007: 'trying the next boot option',
++  0x03051008: 'resetting the configuration',
++};
++
++const hex = (value, digits) =>
++  `0x${value.toString(16).toUpperCase().padStart(digits, '0')}`;
++
++function describeUefiCode(code) {
++  if (CODES[code]) return CODES[code];
++  const group = code >>> 16;
++  const operation = code & 0xffff;
++  const subject = SUBCLASSES[group];
++  if (!subject) return `code ${hex(code, 8)}`;
++  const action = code >>> 24 === 0x03 && SOFTWARE_OPERATIONS[operation];
++  return action
++    ? `${subject}: ${action}`
++    : `${subject}: code ${hex(operation, 4)}`;
++}
++
++/**
++ * @param {string} postCode - e.g. "0x080203041001"
++ * @returns {string} description, or '' if it is not an Altra boot stage code
++ */
++export function describePostCode(postCode) {
++  const match = /^0x([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{8})$/i.exec(
++    postCode ?? '',
++  );
++  if (!match) return '';
++  const [stage, status, code] = match
++    .slice(1)
++    .map((part) => parseInt(part, 16));
++  if (!STAGES[stage]) return '';
++
++  const statusText =
++    STAGE_STATUSES[stage]?.[status] ??
++    STATUSES[status] ??
++    `status ${hex(status, 2)}`;
++  const text = `${STAGES[stage]}: ${statusText}`;
++  if (code === 0 || status === 0xff) return text;
++
++  // The secure world firmware and UEFI phases overlap, so UEFI codes can
++  // arrive while the stage is still the one before
++  if (stage >= 0x06 && stage <= 0x08) {
++    return stage === 0x08 && status !== STATUS_FAILED
++      ? `UEFI: ${describeUefiCode(code)}`
++      : `${text}; UEFI: ${describeUefiCode(code)}`;
++  }
++  return `${text} (code ${hex(code, 8)})`;
++}
+diff --git a/src/views/Logs/PostCodeLogs/PostCodeLogs.vue b/src/views/Logs/PostCodeLogs/PostCodeLogs.vue
+index d320d3a..9369fb4 100644
+--- a/src/views/Logs/PostCodeLogs/PostCodeLogs.vue
++++ b/src/views/Logs/PostCodeLogs/PostCodeLogs.vue
+@@ -258,6 +258,10 @@ export default {
+           key: 'postCode',
+           label: i18n.global.t('pagePostCodeLogs.table.postCode'),
+         },
++        {
++          key: 'description',
++          label: i18n.global.t('pagePostCodeLogs.table.description'),
++        },
+         {
+           key: 'actions',
+           label: '',
+diff --git a/tests/unit/Utilities/altraPostCode.spec.js b/tests/unit/Utilities/altraPostCode.spec.js
+new file mode 100644
+index 0000000..ac98cd5
+--- /dev/null
++++ b/tests/unit/Utilities/altraPostCode.spec.js
+@@ -0,0 +1,37 @@
++import { describe, it, expect } from 'vitest';
++import { describePostCode } from '@/utilities/altraPostCode';
++
++describe('describePostCode', () => {
++  it.each([
++    ['0x000200000000', 'System management processor: finished'],
++    ['0x030100000000', 'Memory initialization: started'],
++    [
++      '0x060203020000',
++      'Trusted firmware, runtime (BL31): finished; UEFI: early initialization (PEI): initializing',
++    ],
++    [
++      '0x07FF03020000',
++      'Secure operating system (BL32): not used on this system',
++    ],
++    ['0x080103021001', 'UEFI: early initialization (PEI) finished'],
++    [
++      '0x080203041001',
++      'UEFI: driver phase (DXE) finished, choosing a boot device',
++    ],
++    ['0x090100000000', 'Operating system: choosing a boot device'],
++    ['0x090200000000', 'Operating system: started'],
++    ['0x040300000004', 'Memory training: failed (code 0x00000004)'],
++    ['0x080302011002', 'UEFI: failed; UEFI: PCI bus: assigning resources'],
++    ['0x0801010C0003', 'UEFI: network: code 0x0003'],
++    ['0x0801FFFF0001', 'UEFI: code 0xFFFF0001'],
++  ])('describes %s', (code, text) => {
++    expect(describePostCode(code)).toBe(text);
++  });
++
++  it.each([[undefined], [null], [''], ['0x42'], ['0xAA0200000000']])(
++    'leaves %s alone',
++    (code) => {
++      expect(describePostCode(code)).toBe('');
++    },
++  );
++});

@@ -1,0 +1,23 @@
+sensors: Show temperatures with a degree sign
+
+Redfish reports the UCUM unit, "Cel".
+
+Upstream-Status: Pending
+
+diff --git a/src/components/Composables/useSensors.ts b/src/components/Composables/useSensors.ts
+index 7867661..c773418 100644
+--- a/src/components/Composables/useSensors.ts
++++ b/src/components/Composables/useSensors.ts
+@@ -79,7 +79,11 @@ function transformSensorData(sensor: RawSensor): SensorDisplay {
+   // Determine units based on sensor type
+   let units = '';
+   if (sensor.ReadingUnits) {
+-    units = sensor.ReadingUnits;
++    // Redfish uses UCUM units, in which degrees Celsius is "Cel"
++    units =
++      sensor.ReadingUnits === 'Cel'
++        ? i18n.global.t('unit.℃')
++        : sensor.ReadingUnits;
+   } else if (sensor.ReadingCelsius !== undefined) {
+     units = i18n.global.t('unit.℃');
+   } else if (

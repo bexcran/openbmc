@@ -1,0 +1,8 @@
+FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
+
+SRC_URI += " \
+    file://0001-POST-codes-Describe-Ampere-Altra-codes.patch \
+    file://0002-sensors-Show-a-degree-sign.patch \
+    file://0003-firmware-Show-the-progress-of-an-update.patch \
+    file://0004-firmware-Remove-the-backup-image.patch \
+    "
