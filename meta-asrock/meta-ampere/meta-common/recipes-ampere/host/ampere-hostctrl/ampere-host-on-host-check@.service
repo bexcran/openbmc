@@ -6,8 +6,11 @@ Conflicts=obmc-host-stop@%i.target
 Conflicts=phosphor-reset-host-check@%i.service
 # No OnFailure=obmc-host-quiesce: this is stopped when the host is turned off
 # while it boots, and quiescing the host then breaks off that request
-OnSuccess=obmc-host-already-on@%i.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/sbin/ampere_host_check.sh
+ExecStart=/usr/sbin/ampere_host_check.sh %i
+# Stopped on purpose when the host is turned off while it boots. The script
+# starts obmc-host-already-on itself: OnSuccess would also do so in that case,
+# and that breaks off the request to turn the host off.
+SuccessExitStatus=SIGTERM

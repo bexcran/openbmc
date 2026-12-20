@@ -33,8 +33,10 @@ power_status() {
 	fi
 }
 
+# ampere_power_monitor.sh can take over 10 seconds to notice a change that
+# happens while it publishes the previous one.
 wait_for_power_off() {
-	for _ in {1..10}; do
+	for _ in {1..30}; do
 		if [ "$(power_status)" = "off" ]; then
 			return 0
 		fi
