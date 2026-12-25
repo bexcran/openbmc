@@ -1,9 +1,19 @@
 {
     "gpio_definitions": [
         {
-            "name": "button-identify-n",
+            "name": "POWER_BUTTON",
+            "pin": "D0",
+            "direction": "both"
+        },
+        {
+            "name": "RESET_BUTTON",
+            "pin": "D2",
+            "direction": "both"
+        },
+        {
+            "name": "ID_BTN",
             "pin": "G1",
-            "direction": "in"
+            "direction": "both"
         }
     ]
 }
