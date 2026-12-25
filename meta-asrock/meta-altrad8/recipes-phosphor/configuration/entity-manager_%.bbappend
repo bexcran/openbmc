@@ -6,4 +6,5 @@ SRC_URI += " \
             file://block-list.json \
             file://0001-configurations-altrad8-Lower-DIMM-temperature-limits.patch \
             file://0002-configurations-altrad8-Add-the-SoC-supply-currents.patch \
+            file://0003-configurations-altrad8-Drop-the-second-fan-speed-sensors.patch \
            "

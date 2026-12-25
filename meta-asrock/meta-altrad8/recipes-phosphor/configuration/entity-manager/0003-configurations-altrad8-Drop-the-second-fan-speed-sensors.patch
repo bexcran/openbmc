@@ -1,0 +1,110 @@
+configurations: altrad8: Drop the second fan speed sensors
+
+Each 6-pin fan header has a second speed input, for dual-rotor fans. With
+ordinary fans nothing is connected to it, and every read of it times out in
+the tach driver, holding up the reads of the fans that are there.
+
+Upstream-Status: Inappropriate [board configuration choice]
+
+--- a/configurations/asrock/altrad8.json	2026-12-25 13:07:57.901176522 -0700
++++ b/configurations/asrock/altrad8.json	2026-12-25 13:07:57.935463658 -0700
+@@ -436,19 +436,6 @@
+         },
+         {
+             "Connector": {
+-                "Name": "FAN Connector 1_1",
+-                "Pwm": 0,
+-                "PwmName": "pwm1",
+-                "Tachs": [
+-                    0
+-                ]
+-            },
+-            "Index": 1,
+-            "Name": "FAN1_1",
+-            "Type": "AspeedFan"
+-        },
+-        {
+-            "Connector": {
+                 "Name": "FAN Connector 2",
+                 "Pwm": 1,
+                 "PwmName": "pwm2",
+@@ -462,19 +449,6 @@
+         },
+         {
+             "Connector": {
+-                "Name": "FAN Connector 2_1",
+-                "Pwm": 1,
+-                "PwmName": "pwm2",
+-                "Tachs": [
+-                    1
+-                ]
+-            },
+-            "Index": 3,
+-            "Name": "FAN2_1",
+-            "Type": "AspeedFan"
+-        },
+-        {
+-            "Connector": {
+                 "Name": "FAN Connector 3",
+                 "Pwm": 2,
+                 "PwmName": "pwm3",
+@@ -488,19 +462,6 @@
+         },
+         {
+             "Connector": {
+-                "Name": "FAN Connector 3_1",
+-                "Pwm": 2,
+-                "PwmName": "pwm3",
+-                "Tachs": [
+-                    2
+-                ]
+-            },
+-            "Index": 5,
+-            "Name": "FAN3_1",
+-            "Type": "AspeedFan"
+-        },
+-        {
+-            "Connector": {
+                 "Name": "FAN Connector 4",
+                 "Pwm": 3,
+                 "PwmName": "pwm4",
+@@ -514,19 +475,6 @@
+         },
+         {
+             "Connector": {
+-                "Name": "FAN Connector 4_1",
+-                "Pwm": 3,
+-                "PwmName": "pwm4",
+-                "Tachs": [
+-                    3
+-                ]
+-            },
+-            "Index": 7,
+-            "Name": "FAN4_1",
+-            "Type": "AspeedFan"
+-        },
+-        {
+-            "Connector": {
+                 "Name": "FAN Connector 5",
+                 "Pwm": 4,
+                 "PwmName": "pwm5",
+@@ -539,19 +487,6 @@
+             "Type": "AspeedFan"
+         },
+         {
+-            "Connector": {
+-                "Name": "FAN Connector 5_1",
+-                "Pwm": 4,
+-                "PwmName": "pwm5",
+-                "Tachs": [
+-                    4
+-                ]
+-            },
+-            "Index": 9,
+-            "Name": "FAN5_1",
+-            "Type": "AspeedFan"
+-        },
+-        {
+             "Class": "Gpio",
+             "GpioPolarity": "Low",
+             "Name": "Chassis Intrusion Sensor",

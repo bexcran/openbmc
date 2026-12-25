@@ -95,33 +95,18 @@
         Offsets:
           0x0:
             type: double
-23:
-    <<: *FAN_DEFAULTS
-    path: /xyz/openbmc_project/sensors/fan_tach/FAN1_1
 24:
     <<: *FAN_DEFAULTS
     path: /xyz/openbmc_project/sensors/fan_tach/FAN2
-25:
-    <<: *FAN_DEFAULTS
-    path: /xyz/openbmc_project/sensors/fan_tach/FAN2_2
 26:
     <<: *FAN_DEFAULTS
     path: /xyz/openbmc_project/sensors/fan_tach/FAN3
-27:
-    <<: *FAN_DEFAULTS
-    path: /xyz/openbmc_project/sensors/fan_tach/FAN3_1
 28:
     <<: *FAN_DEFAULTS
     path: /xyz/openbmc_project/sensors/fan_tach/FAN4
-29:
-    <<: *FAN_DEFAULTS
-    path: /xyz/openbmc_project/sensors/fan_tach/FAN4_1
 30:
     <<: *FAN_DEFAULTS
     path: /xyz/openbmc_project/sensors/fan_tach/FAN5
-31:
-    <<: *FAN_DEFAULTS
-    path: /xyz/openbmc_project/sensors/fan_tach/FAN5_1
 32: &VOLTAGE_DEFAULTS
   entityID: 0x13
   sensorType: 0x02

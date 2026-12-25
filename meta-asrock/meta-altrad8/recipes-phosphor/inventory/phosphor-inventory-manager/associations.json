@@ -11,8 +11,7 @@
                 },
                 "paths":
                 [
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN1",
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN1_1"
+                    "/xyz/openbmc_project/sensors/fan_tach/FAN1"
                 ]
             },
             {
@@ -49,8 +48,7 @@
                 },
                 "paths":
                 [
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN2",
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN2_1"
+                    "/xyz/openbmc_project/sensors/fan_tach/FAN2"
                 ]
             },
             {
@@ -87,8 +85,7 @@
                 },
                 "paths":
                 [
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN3",
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN3_1"
+                    "/xyz/openbmc_project/sensors/fan_tach/FAN3"
                 ]
             },
             {
@@ -125,8 +122,7 @@
                 },
                 "paths":
                 [
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN4",
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN4_1"
+                    "/xyz/openbmc_project/sensors/fan_tach/FAN4"
                 ]
             },
             {
@@ -163,8 +159,7 @@
                 },
                 "paths":
                 [
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN5",
-                    "/xyz/openbmc_project/sensors/fan_tach/FAN5_1"
+                    "/xyz/openbmc_project/sensors/fan_tach/FAN5"
                 ]
             },
             {

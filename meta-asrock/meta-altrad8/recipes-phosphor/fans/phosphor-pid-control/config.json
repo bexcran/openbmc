@@ -175,7 +175,7 @@
     "zones": [
         {
             "id": 0,
-            "minThermalOutput": 30.0,
+            "minThermalOutput": 40.0,
             "failsafePercent": 100.0,
             "cycleIntervalTimeMS": 1000.0,
             "updateThermalsTimeMS": 1000.0,
@@ -190,9 +190,6 @@
                         "FAN4",
                         "FAN5"
                     ],
-                    "missingIsAcceptable": [
-                        "FAN1"
-                    ],
                     "setpoint": 30.0,
                     "pid": {
                         "samplePeriod": 1.0,
@@ -203,7 +200,7 @@
                         "feedFwdGainCoeff": 1.0,
                         "integralLimit_min": 0.0,
                         "integralLimit_max": 0.0,
-                        "outLim_min": 30.0,
+                        "outLim_min": 40.0,
                         "outLim_max": 100.0,
                         "slewNeg": 0.0,
                         "slewPos": 0.0
@@ -230,7 +227,7 @@
                             "5": 80
                         },
                         "output": {
-                            "0": 30,
+                            "0": 40,
                             "1": 40,
                             "2": 50,
                             "3": 70,
@@ -278,7 +275,7 @@
                             "6": 70
                         },
                         "output": {
-                            "0": 30,
+                            "0": 40,
                             "1": 45,
                             "2": 55,
                             "3": 65,
@@ -311,7 +308,7 @@
                             "4": 85
                         },
                         "output": {
-                            "0": 30,
+                            "0": 40,
                             "1": 45,
                             "2": 60,
                             "3": 80,
@@ -339,7 +336,7 @@
                             "4": 80
                         },
                         "output": {
-                            "0": 30,
+                            "0": 40,
                             "1": 45,
                             "2": 65,
                             "3": 85,
@@ -377,7 +374,7 @@
                             "5": 65
                         },
                         "output": {
-                            "0": 30,
+                            "0": 40,
                             "1": 40,
                             "2": 50,
                             "3": 65,
