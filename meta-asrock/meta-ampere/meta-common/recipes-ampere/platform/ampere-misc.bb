@@ -26,6 +26,7 @@ RDEPENDS:${PN} += "bash"
 SRC_URI = "git://github.com/ampere-openbmc/ampere-misc.git;protocol=https;branch=ampere"
 SRC_URI += "file://0001-Fix-the-build-with-current-compilers-and-sdbusplus.patch"
 SRC_URI += "file://0002-altra-host-error-monitor-Wait-for-the-SMpro-driver.patch"
+SRC_URI += "file://0003-Log-host-errors-and-states-with-standard-messages.patch"
 SRCREV = "70c05a153d59a1d979b4acd73697594c0fd988be"
 
 PACKAGECONFIG = " state-logger ampere-cpld-fwupdate power-manager flash-utils"

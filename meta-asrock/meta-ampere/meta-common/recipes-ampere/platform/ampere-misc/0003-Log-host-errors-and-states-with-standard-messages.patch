@@ -1,0 +1,795 @@
+Log host errors and states with standard Redfish messages
+
+bmcweb drops events whose message ID is not in one of its registries. The
+host error monitor and the state logger used Ampere's own AmpereCritical,
+AmpereWarning, AmpereEvent and MemoryExtendedECC*Data messages, so SMpro and
+PMpro errors, uncorrectable SoC errors, VRD and DIMM temperature events, the
+location of memory errors and the host state changes never reached the
+event log.
+
+Log them with standard messages instead:
+- uncorrectable errors, and SMpro and PMpro errors, as CPUError (Critical);
+- correctable SoC errors and SMpro and PMpro warnings as ResourceErrorsDetected;
+- the start and end of VRD and DIMM conditions as ResourceErrorsDetected and
+  ResourceErrorsCorrected, naming the DIMM slot as the board does ("DIMM D1");
+- the bank, row and column of a memory error after the rank, in the memory
+  error event itself;
+- host state changes as ResourceStateChanged.
+
+Arguments are separated by commas, so replace any commas within them. The
+row and column were also cut to 8 bits; keep all of them.
+
+Upstream-Status: Pending
+
+diff -ru a/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp b/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp
+--- a/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp	2026-12-26 17:42:15.146484924 -0700
++++ b/subprojects/altra-host-error-monitor/altra-host-error-monitor.cpp	2026-12-26 17:42:55.891033561 -0700
+@@ -32,9 +32,12 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <iostream>
++#include <algorithm>
+ #include <map>
+ #include <memory>
+ #include <regex>
++#include <string>
++#include <vector>
+ 
+ namespace ampere
+ {
+@@ -116,7 +119,53 @@
+ 
+ const static constexpr u_int16_t NUMBER_DIMM_CHANNEL = 8;
+ 
+-const static constexpr char* AMPERE_REFISH_REGISTRY = "AmpereCritical";
++/*
++ * bmcweb drops events whose message ID is not in a registry it knows, such as
++ * Ampere's own AmpereCritical and AmpereWarning, so log with standard ones.
++ */
++const static constexpr char* MSG_CPU_ERROR = "OpenBMC.0.1.CPUError";
++const static constexpr char* MSG_ERRORS_DETECTED =
++    "ResourceEvent.1.3.ResourceErrorsDetected";
++const static constexpr char* MSG_ERRORS_CORRECTED =
++    "ResourceEvent.1.3.ResourceErrorsCorrected";
++
++/* Log a Redfish event. Commas separate the arguments, so none may contain one. */
++static void logRedfish(const char* msgId, const std::vector<std::string>& args)
++{
++    std::string joined;
++    for (std::string arg : args)
++    {
++        std::replace(arg.begin(), arg.end(), ',', ';');
++        if (!joined.empty())
++        {
++            joined += ",";
++        }
++        joined += arg;
++    }
++    sd_journal_send("REDFISH_MESSAGE_ID=%s", msgId, "REDFISH_MESSAGE_ARGS=%s",
++                    joined.c_str(), NULL);
++}
++
++/* A condition such as a VRD running hot starting (asserted) or ending */
++static void logAssertion(const char* resource, const char* condition,
++                         bool asserted)
++{
++    logRedfish(asserted ? MSG_ERRORS_DETECTED : MSG_ERRORS_CORRECTED,
++               {resource, condition});
++}
++
++/* "DIMM D1": the board names slots by channel letter and slot number */
++static std::string dimmName(int socket, int channel, int slot)
++{
++    std::string name = "DIMM ";
++    if (socket > 0)
++    {
++        name = "S" + std::to_string(socket) + " " + name;
++    }
++    name += static_cast<char>('A' + channel);
++    name += std::to_string(slot + 1);
++    return name;
++}
+ 
+ std::string ledGrpService = "xyz.openbmc_project.LED.GroupManager";
+ std::string ledObj = "/xyz/openbmc_project/led/groups/ras_ue_fault";
+@@ -346,22 +395,22 @@
+ 
+ EventData eventTypeTable[] = {
+     {0, 0, event_vrd_warn_fault, "event_vrd_warn_fault", TYPE_STATE,
+-     STATUS_READ_TYPE, S0_VRD_WARN_FAULT, "VR_WarnFault", "AmpereWarning"},
++     STATUS_READ_TYPE, S0_VRD_WARN_FAULT, "warning or fault", "AmpereWarning"},
+     {1, 0, event_vrd_hot, "event_vrd_hot", TYPE_TEMP, TEMP_READ_TYPE,
+-     S0_VRD_HOT, "VR_HOT", "AmpereWarning"},
++     S0_VRD_HOT, "high temperature", "AmpereWarning"},
+     {2, 0, event_dimm_hot, "event_dimm_hot", TYPE_TEMP, TEMP_READ_TYPE,
+-     S0_DIMM_HOT, "DIMM_HOT", "AmpereWarning"},
++     S0_DIMM_HOT, "high temperature", "AmpereWarning"},
+     {3, 1, event_vrd_warn_fault, "event_vrd_warn_fault", TYPE_STATE,
+-     STATUS_READ_TYPE, S1_VRD_WARN_FAULT, "VR_WarnFault", "AmpereWarning"},
++     STATUS_READ_TYPE, S1_VRD_WARN_FAULT, "warning or fault", "AmpereWarning"},
+     {4, 1, event_vrd_hot, "event_vrd_hot", TYPE_TEMP, TEMP_READ_TYPE,
+-     S1_VRD_HOT, "VR_HOT", "AmpereWarning"},
++     S1_VRD_HOT, "high temperature", "AmpereWarning"},
+     {5, 1, event_dimm_hot, "event_dimm_hot", TYPE_TEMP, TEMP_READ_TYPE,
+-     S1_DIMM_HOT, "DIMM_HOT", "AmpereWarning"},
++     S1_DIMM_HOT, "high temperature", "AmpereWarning"},
+     {6, 0, event_dimm_2x_refresh, "event_dimm_2x_refresh", TYPE_MEM,
+-     STATUS_READ_TYPE, S0_DIMM_2X_REFRESSH, "DIMM_2X_REFRESH_RATE",
++     STATUS_READ_TYPE, S0_DIMM_2X_REFRESSH, "double refresh rate for high temperature",
+      "AmpereWarning"},
+     {7, 1, event_dimm_2x_refresh, "event_dimm_2x_refresh", TYPE_MEM,
+-     STATUS_READ_TYPE, S1_DIMM_2X_REFRESSH, "DIMM_2X_REFRESH_RATE",
++     STATUS_READ_TYPE, S1_DIMM_2X_REFRESSH, "double refresh rate for high temperature",
+      "AmpereWarning"}};
+ 
+ const static constexpr u_int8_t NUMBER_OF_EVENTS =
+@@ -462,16 +511,30 @@
+         if (eFields.subType == SMPMPRO_ERROR)
+             snprintf(redfishMsg, MAX_MSG_LEN, "Error %s.", sErrorCode);
+         else
+-            snprintf(redfishMsg, MAX_MSG_LEN, "Error %s, data 0x%08x.",
++            snprintf(redfishMsg, MAX_MSG_LEN, "Error %s with data 0x%08x.",
+                      sErrorCode, eFields.data);
+     }
+ 
+     if (data.intErrorType == error_smpro || data.intErrorType == error_pmpro ||
+         data.intErrorType == warn_smpro || data.intErrorType == warn_pmpro)
+     {
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redfishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", redfishComp, redfishMsg,
+-                        NULL);
++        std::string source =
++            "S" + std::to_string(data.socket) + "_" + data.errName;
++        std::string where = std::string(sImage) + " " + sDir + " " + sLocation;
++        std::string what = redfishMsg;
++        if (!what.empty() && what.back() == '.')
++        {
++            what.pop_back();
++        }
++        if (eFields.subType == SMPMPRO_WARNING ||
++            data.intErrorType == warn_smpro || data.intErrorType == warn_pmpro)
++        {
++            logRedfish(MSG_ERRORS_DETECTED, {source, what + " (" + where + ")"});
++        }
++        else
++        {
++            logRedfish(MSG_CPU_ERROR, {source + ": " + what + " (" + where + ")"});
++        }
+     }
+ 
+     return 1;
+@@ -632,73 +695,66 @@
+         snprintf(redFishComp, MAX_MSG_LEN, "%s", eInfo.errName);
+     }
+ 
+-    if (temp == 0xffff)
++    bool uncorrectable = apiIdx == error_core_ue || apiIdx == error_mem_ue ||
++                         apiIdx == error_pcie_ue || apiIdx == error_other_ue;
++
++    if (temp == 0xffff || apiIdx == error_other_ue ||
++        apiIdx == error_other_ce)
++    {
++        std::string comp = std::string(data.errName) + ": " + redFishComp;
++        if (uncorrectable)
++        {
++            logRedfish(MSG_CPU_ERROR, {comp + " " + redFishMsg});
++        }
++        else
++        {
++            logRedfish(MSG_ERRORS_DETECTED, {comp, redFishMsg});
++        }
++        if (temp == 0xffff)
++        {
++            return 1;
++        }
++    }
++    else if (apiIdx == error_core_ue || apiIdx == error_core_ce)
+     {
+-        char comp[MAX_MSG_LEN] = {'\0'};
+-        snprintf(redFishMsgID, MAX_MSG_LEN, "OpenBMC.0.1.%s",
+-                 AMPERE_REFISH_REGISTRY);
+-        snprintf(comp, MAX_MSG_LEN, "%s: %s", data.errName, redFishComp);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
+-        return 1;
+-    }
+-
+-    if (apiIdx == error_core_ue || apiIdx == error_core_ce)
+-    {
+-        char sTemp[MAX_MSG_LEN] = {'\0'};
+-        snprintf(sTemp, MAX_MSG_LEN, "%s: %s %s", data.errName, redFishComp,
+-                 redFishMsg);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s", sTemp, NULL);
++        logRedfish(redFishMsgID, {std::string(data.errName) + ": " +
++                                  redFishComp + " " + redFishMsg});
+     }
+     else if (apiIdx == error_mem_ue || apiIdx == error_mem_ce)
+     {
+         char dimCh[MAX_MSG_LEN] = {'\0'};
+-        u_int8_t rank = (eFields.address >> 20) & 0xF;
+-        u_int8_t bank = (int)((eFields.misc0 >> 32) & 0xf);
+-        u_int8_t row = (int)((eFields.misc0 >> 10) & 0x3ffff);
+-        u_int8_t col = (int)(((eFields.misc0 >> 0) & 0x3ff) << 3);
+-        char redFishECCMsgID[MAX_MSG_LEN] = {'\0'};
++        unsigned rank = (eFields.address >> 20) & 0xF;
++        unsigned bank = (eFields.misc0 >> 32) & 0xf;
++        unsigned row = (eFields.misc0 >> 10) & 0x3ffff;
++        unsigned col = ((eFields.misc0 >> 0) & 0x3ff) << 3;
+ 
+         snprintf(dimCh, MAX_MSG_LEN, "%x", (inst_13_0 & 0x7ff));
++        /*
++         * The standard memory messages end in "Rank=%4.", so the location
++         * within the DIMM goes after the rank instead of in an event of its
++         * own.
++         */
++        std::string where = " Bank=" + std::to_string(bank) +
++                            " Row=" + std::to_string(row) +
++                            " Column=" + std::to_string(col);
+         /* Only detect DIMM Idx for MCU_ERROR_1 or MCU_ERROR_2 Type */
+         if (temp == MCU_ERR_1_TYPE || temp == MCU_ERR_2_TYPE)
+         {
+-            sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                            "REDFISH_MESSAGE_ARGS=%d,%s,%d,%d", socket, dimCh,
+-                            (inst_13_0 & 0x3800) >> 11, rank, NULL);
+-        }
+-        else
+-        {
+-            sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                            "REDFISH_MESSAGE_ARGS=%d,%s,%d,%d", socket, dimCh,
+-                            0xff, 0xff, NULL);
+-        }
+-        if (apiIdx == error_mem_ue)
+-        {
+-            snprintf(redFishECCMsgID, MAX_MSG_LEN,
+-                     "OpenBMC.0.1.MemoryExtendedECCUEData");
++            logRedfish(redFishMsgID,
++                       {std::to_string(socket), dimCh,
++                        std::to_string((inst_13_0 & 0x3800) >> 11),
++                        std::to_string(rank) + where});
+         }
+         else
+         {
+-            snprintf(redFishECCMsgID, MAX_MSG_LEN,
+-                     "OpenBMC.0.1.MemoryExtendedECCCEData");
++            logRedfish(redFishMsgID, {std::to_string(socket), dimCh, "255",
++                                      "255" + where});
+         }
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishECCMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%d,%d,%d", bank, row, col, NULL);
+     }
+     else if (apiIdx == error_pcie_ue || apiIdx == error_pcie_ce)
+     {
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%d,%d,%d", socket, inst_13_0, 0,
+-                        NULL);
+-    }
+-    else if (apiIdx == error_other_ue || apiIdx == error_other_ce)
+-    {
+-        char comp[MAX_MSG_LEN] = {'\0'};
+-        snprintf(comp, MAX_MSG_LEN, "%s: %s", data.errName, redFishComp);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        logRedfish(redFishMsgID,
++                   {std::to_string(socket), std::to_string(inst_13_0), "0"});
+     }
+     if (apiIdx == error_core_ue || apiIdx == error_mem_ue ||
+         apiIdx == error_pcie_ue || apiIdx == error_other_ue)
+@@ -871,9 +927,8 @@
+         channel = i % 8;
+         dimmIdx = i / 8;
+         snprintf(comp, MAX_MSG_LEN,
+-                 "Event %s at DIMM%d of channel %d"
+-                 " of Socket %d",
+-                 data.eventName, dimmIdx, channel, data.socket);
++                 "%s",
++                 dimmName(data.socket, channel, dimmIdx).c_str());
+ 
+         if ((eFields.data & bitMask) && (!(currentMask & bitMask)))
+         {
+@@ -892,9 +947,7 @@
+             ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+             snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-            sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                            "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg,
+-                            NULL);
++            logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+         }
+         else if ((!(eFields.data & bitMask)) && (currentMask & bitMask))
+         {
+@@ -914,9 +967,7 @@
+             ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+             snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-            sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                            "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg,
+-                            NULL);
++            logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+         }
+     }
+ 
+@@ -947,9 +998,7 @@
+         eventData[7] = data.socket;
+         eventData[8] = channel;
+         snprintf(comp, MAX_MSG_LEN,
+-                 "Event %s at DIMM channel %d"
+-                 " of Socket %d",
+-                 data.eventName, channel, data.socket);
++                 "S%d DIMM channel %c", data.socket, 'A' + channel);
+ 
+         if ((eFields.data & bitMask) && (!(currentMask & bitMask)))
+         {
+@@ -958,9 +1007,7 @@
+ 
+             snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+             ampere::sel::addSelOem("OEM RAS error:", eventData);
+-            sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                            "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg,
+-                            NULL);
++            logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+         }
+         else if ((!(eFields.data & bitMask)) && (currentMask & bitMask))
+         {
+@@ -969,9 +1016,7 @@
+                 curEventMask[data.idx] & (0xffff - bitMask);
+             snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+             ampere::sel::addSelOem("OEM RAS error:", eventData);
+-            sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                            "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg,
+-                            NULL);
++            logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+         }
+     }
+ 
+@@ -1004,10 +1049,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at SoC_VRD of Socket %d",
+-                 data.eventName, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d SoC VRD", data.socket);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_0)) && (currentMask & BIT_0))
+     {
+@@ -1018,10 +1061,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at SoC_VRD of Socket %d",
+-                 data.eventName, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d SoC VRD", data.socket);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* Core VRD1 fault/warning */
+@@ -1034,10 +1075,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_1, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_1);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_4)) && (currentMask & BIT_4))
+     {
+@@ -1048,10 +1087,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_1, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_1);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* Core VRD2 fault/warning */
+@@ -1064,10 +1101,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_2, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_2);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_5)) && (currentMask & BIT_5))
+     {
+@@ -1078,10 +1113,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_2, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_2);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* Core VRD3 fault/warning */
+@@ -1094,10 +1127,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_3, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_3);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_6)) && (currentMask & BIT_6))
+     {
+@@ -1108,10 +1139,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_3, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_3);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* DIMM VRD1 fault/warning */
+@@ -1124,10 +1153,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_1, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_1);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_8)) && (currentMask & BIT_8))
+     {
+@@ -1138,10 +1165,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_1, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_1);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* DIMM VRD2 fault/warning */
+@@ -1154,10 +1179,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_2, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_2);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_9)) && (currentMask & BIT_9))
+     {
+@@ -1168,10 +1191,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_2, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_2);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* DIMM VRD3 fault/warning */
+@@ -1184,10 +1205,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_3, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_3);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_10)) && (currentMask & BIT_10))
+     {
+@@ -1198,10 +1217,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_3, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_3);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* DIMM VRD4 fault/warning */
+@@ -1214,10 +1231,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_4, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_4);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_11)) && (currentMask & BIT_11))
+     {
+@@ -1228,10 +1243,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_4, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_4);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     return 1;
+@@ -1262,10 +1275,8 @@
+         curEventMask[data.idx] = curEventMask[data.idx] | BIT_0;
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at SoC_VRD of Socket %d",
+-                 data.eventName, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d SoC VRD", data.socket);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_0)) && (currentMask & BIT_0))
+     {
+@@ -1275,10 +1286,8 @@
+         curEventMask[data.idx] = curEventMask[data.idx] & (0xffff - BIT_0);
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at SoC_VRD of Socket %d",
+-                 data.eventName, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d SoC VRD", data.socket);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* Core VRD1 fault/warning */
+@@ -1291,10 +1300,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_1, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_1);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_1)) && (currentMask & BIT_1))
+     {
+@@ -1305,10 +1312,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_1, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_1);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* Core VRD2 fault/warning */
+@@ -1321,10 +1326,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_2, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_2);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_2)) && (currentMask & BIT_2))
+     {
+@@ -1335,10 +1338,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_2, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_2);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* Core VRD3 fault/warning */
+@@ -1351,10 +1352,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_3, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_3);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_3)) && (currentMask & BIT_3))
+     {
+@@ -1365,10 +1364,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at CORE_VRD%d of Socket %d",
+-                 data.eventName, VRD_3, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d core VRD%d", data.socket, VRD_3);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* DIMM VRD1 fault/warning */
+@@ -1381,10 +1378,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_1, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_1);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_4)) && (currentMask & BIT_4))
+     {
+@@ -1395,10 +1390,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_1, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_1);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* DIMM VRD2 fault/warning */
+@@ -1411,10 +1404,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_2, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_2);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_5)) && (currentMask & BIT_5))
+     {
+@@ -1425,10 +1416,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_2, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_2);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* DIMM VRD3 fault/warning */
+@@ -1441,10 +1430,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_3, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_3);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_6)) && (currentMask & BIT_6))
+     {
+@@ -1455,10 +1442,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_3, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_3);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     /* DIMM VRD4 fault/warning */
+@@ -1471,10 +1456,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Asserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_4, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_4);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+     else if ((!(eFields.data & BIT_7)) && (currentMask & BIT_7))
+     {
+@@ -1485,10 +1468,8 @@
+         ampere::sel::addSelOem("OEM RAS error:", eventData);
+ 
+         snprintf(redFishMsg, MAX_MSG_LEN, "Deasserted.");
+-        snprintf(comp, MAX_MSG_LEN, "Event %s at DIMM_VRD%d of Socket %d",
+-                 data.eventName, VRD_4, data.socket);
+-        sd_journal_send("REDFISH_MESSAGE_ID=%s", redFishMsgID,
+-                        "REDFISH_MESSAGE_ARGS=%s,%s", comp, redFishMsg, NULL);
++        snprintf(comp, MAX_MSG_LEN, "S%d DIMM VRD%d", data.socket, VRD_4);
++        logAssertion(comp, data.eventName, redFishMsg[0] == 'A');
+     }
+ 
+     return 1;
+diff -ru a/subprojects/state-logger/ampere-state-logger.cpp b/subprojects/state-logger/ampere-state-logger.cpp
+--- a/subprojects/state-logger/ampere-state-logger.cpp	2026-12-26 17:42:15.148580245 -0700
++++ b/subprojects/state-logger/ampere-state-logger.cpp	2026-12-26 17:42:55.891175561 -0700
+@@ -61,23 +61,23 @@
+             if (*variant == "xyz.openbmc_project.State.Host.HostState.Off")
+             {
+                 std::string message("Host state is off");
+-                std::string redfishMsgId("OpenBMC.0.1.AmpereEvent");
+-
++                // A standard message: bmcweb drops Ampere's AmpereEvent
++                std::string redfishMsgId(
++                    "ResourceEvent.1.3.ResourceStateChanged");
+                 sd_journal_send("MESSAGE=%s", message.c_str(),
+                                 "REDFISH_MESSAGE_ID=%s", redfishMsgId.c_str(),
+-                                "REDFISH_MESSAGE_ARGS=%s", "Host state is off",
+-                                NULL);
++                                "REDFISH_MESSAGE_ARGS=%s", "Host,Off", NULL);
+             }
+             else if (*variant ==
+                      "xyz.openbmc_project.State.Host.HostState.Running")
+             {
+                 std::string message("Host state is on");
+-                std::string redfishMsgId("OpenBMC.0.1.AmpereEvent");
+-
++                // A standard message: bmcweb drops Ampere's AmpereEvent
++                std::string redfishMsgId(
++                    "ResourceEvent.1.3.ResourceStateChanged");
+                 sd_journal_send("MESSAGE=%s", message.c_str(),
+                                 "REDFISH_MESSAGE_ID=%s", redfishMsgId.c_str(),
+-                                "REDFISH_MESSAGE_ARGS=%s", "Host state is on",
+-                                NULL);
++                                "REDFISH_MESSAGE_ARGS=%s", "Host,Running", NULL);
+             }
+         }
+     };
