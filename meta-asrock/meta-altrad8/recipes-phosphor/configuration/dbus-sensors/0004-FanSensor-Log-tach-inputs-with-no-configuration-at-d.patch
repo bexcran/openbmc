@@ -1,0 +1,35 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 08:01:20 -0700
+Subject: [PATCH] FanSensor: Log tach inputs with no configuration at debug
+ level
+
+Fan controllers usually have more tach inputs than a board connects, and
+fansensor logs an error for each unused input on every scan. On a board
+with an NCT7802 that leaves three of its fan inputs unconnected, that is
+dozens of errors per boot that need no action. Log them at debug level,
+as adcsensor already does for ADC inputs with no configuration.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/fan/FanMain.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/fan/FanMain.cpp b/src/fan/FanMain.cpp
+index a97866172..5c9771472 100644
+--- a/src/fan/FanMain.cpp
++++ b/src/fan/FanMain.cpp
+@@ -396,7 +396,9 @@ void createSensors(
+             }
+             if (sensorData == nullptr)
+             {
+-                lg2::error("failed to find match for '{PATH}'", "PATH",
++                // Fan controllers often have more tach inputs than the
++                // board uses, so this is expected for unconnected inputs.
++                lg2::debug("failed to find match for '{PATH}'", "PATH",
+                            path.string());
+                 continue;
+             }
+-- 
+2.56.1
+

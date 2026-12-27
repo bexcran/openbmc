@@ -1,0 +1,39 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 08:01:20 -0700
+Subject: [PATCH] FanSensor: Skip PWM drivers that have no enable attribute
+
+enablePwm() logs an error when pwmN_enable cannot be opened. Some PWM
+drivers, such as aspeed_pwm_tacho, do not create that attribute at all,
+because their outputs are always enabled, so the error is logged for
+every PWM on every scan even though nothing is wrong. Return quietly
+when the attribute does not exist, and keep the error for the case
+where it exists but cannot be read or written.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/fan/FanMain.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/fan/FanMain.cpp b/src/fan/FanMain.cpp
+index 5c9771472..09cfd25a1 100644
+--- a/src/fan/FanMain.cpp
++++ b/src/fan/FanMain.cpp
+@@ -124,6 +124,14 @@ FanTypes getFanType(const std::filesystem::path& parentPath)
+ }
+ void enablePwm(const std::filesystem::path& filePath)
+ {
++    // Some drivers, such as aspeed_pwm_tacho, have no pwmN_enable attribute
++    // because their PWM outputs are always enabled.
++    std::error_code ec;
++    if (!std::filesystem::exists(filePath, ec))
++    {
++        return;
++    }
++
+     std::fstream enableFile(filePath, std::ios::in | std::ios::out);
+     if (!enableFile.good())
+     {
+-- 
+2.56.1
+

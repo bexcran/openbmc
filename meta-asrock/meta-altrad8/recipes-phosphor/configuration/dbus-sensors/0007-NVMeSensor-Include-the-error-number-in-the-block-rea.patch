@@ -1,0 +1,34 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 08:01:39 -0700
+Subject: [PATCH] NVMeSensor: Include the error number in the block read error
+
+The message for a failed NVMe-MI block read ends with the literal word
+"ERRNO" because the placeholder is missing its braces, so the journal
+never shows why the read failed. Add the quotes and braces that the
+other messages in this file use, and log errno in decimal so that it
+can be compared with the errno values directly.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/nvme/NVMeBasicContext.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/nvme/NVMeBasicContext.cpp b/src/nvme/NVMeBasicContext.cpp
+index 64905d73b..2d37ce467 100644
+--- a/src/nvme/NVMeBasicContext.cpp
++++ b/src/nvme/NVMeBasicContext.cpp
+@@ -103,8 +103,8 @@ static void execBasicQuery(int bus, uint8_t addr, uint8_t cmd, bool smbusPEC,
+         if (size < 0)
+         {
+             lg2::error(
+-                "Failed to read block data from device '{ADDR}' on bus '{BUS}': ERRNO",
+-                "ADDR", lg2::hex, addr, "BUS", bus, "ERRNO", lg2::hex, errno);
++                "Failed to read block data from device '{ADDR}' on bus '{BUS}': '{ERRNO}'",
++                "ADDR", lg2::hex, addr, "BUS", bus, "ERRNO", errno);
+             resp.clear();
+         }
+         else if (size > UINT8_MAX + 1)
+-- 
+2.56.1
+

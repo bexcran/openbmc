@@ -1,0 +1,52 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 08:01:28 -0700
+Subject: [PATCH] HwmonTempSensor: Skip hwmon devices that are not on I2C
+
+hwmontempsensor looks at the temperature inputs of every hwmon device
+and tries to parse each device name as "<bus>-<address>". A device that
+is not on I2C, such as the smpro-hwmon platform device that is a child
+of the Ampere SMpro MFD, cannot match a configuration, but it logs
+"Error finding bus" for every one of its inputs on every scan: about 90
+errors per boot on an ASRock Rack ALTRAD8. Check that the device is on
+the I2C bus before parsing its name, and skip the others quietly.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/hwmon-temp/HwmonTempMain.cpp | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/hwmon-temp/HwmonTempMain.cpp b/src/hwmon-temp/HwmonTempMain.cpp
+index 87f1b38b0..9778534a6 100644
+--- a/src/hwmon-temp/HwmonTempMain.cpp
++++ b/src/hwmon-temp/HwmonTempMain.cpp
+@@ -318,7 +318,8 @@ void createSensors(
+                                    pathStr);
+                         continue;
+                     }
+-                    deviceName = device.parent_path().stem();
++                    device = device.parent_path();
++                    deviceName = device.stem();
+                 }
+                 else
+                 {
+@@ -333,6 +334,16 @@ void createSensors(
+                     deviceName = device.stem();
+                 }
+ 
++                // Only I2C devices can match a configuration, which is
++                // keyed by bus and address. Skip the others, such as
++                // platform devices, without logging an error for each.
++                std::filesystem::path subsystem =
++                    std::filesystem::canonical(device / "subsystem", ec);
++                if (ec || subsystem.filename() != "i2c")
++                {
++                    continue;
++                }
++
+                 uint64_t bus = 0;
+                 uint64_t addr = 0;
+                 if (!getDeviceBusAddr(deviceName, bus, addr))
+-- 
+2.56.1
+

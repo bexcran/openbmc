@@ -1,0 +1,38 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 08:01:10 -0700
+Subject: [PATCH] PSUSensor: Log unsupported hwmon drivers at debug level
+
+psusensor looks at every hwmon and IIO device in the system, and most of
+them belong to other daemons: fan controllers, ADCs and temperature
+sensors. Logging an error for each of these on every scan fills the
+journal with messages that are expected and that nobody needs to act on.
+Log them at debug level instead, as adcsensor does for inputs that it
+has no configuration for.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/psu/PSUSensorMain.cpp | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/psu/PSUSensorMain.cpp b/src/psu/PSUSensorMain.cpp
+index 91193ac0b..1a39da4b7 100644
+--- a/src/psu/PSUSensorMain.cpp
++++ b/src/psu/PSUSensorMain.cpp
+@@ -411,9 +411,10 @@ static void createSensorsCallback(
+                                      return a.second.name == pmbusName;
+                                  }) == sensorTypes.end())
+         {
+-            // To avoid this error message, add your driver name to
+-            // the pmbusNames vector at the top of this file.
+-            lg2::error("'{NAME}' not found in sensor whitelist", "NAME",
++            // Devices that other daemons handle, such as fan controllers
++            // and ADCs, are expected here. To use a new PMBus driver, add
++            // its name to the sensorTypes map at the top of this file.
++            lg2::debug("'{NAME}' not found in sensor whitelist", "NAME",
+                        pmbusName);
+             continue;
+         }
+-- 
+2.56.1
+
