@@ -10,6 +10,20 @@ usage () {
 }
 
 
+# Log why an update was refused in the Redfish event log, where the user
+# can see it.
+refuse() { # <reason>
+	echo "ERROR: $1"
+	if [ -f /usr/share/ampere-utils/ampere_update_status.sh ]; then
+		# shellcheck source=/dev/null
+		. /usr/share/ampere-utils/ampere_update_status.sh
+		update_event UpdateNotApplicable \
+			"$(sed -n 's/^version=//p' "$MANIFEST_PATH" 2>/dev/null) ($1)" \
+			"host firmware" 3
+	fi
+	exit 1
+}
+
 IMG_PATH="$1"
 if [ ! -d "$IMG_PATH" ]; then
 	echo "The folder $IMG_PATH does not exist"
@@ -66,16 +80,18 @@ case ${EXTENDED_VERSION} in
 		CMD="/usr/sbin/ampere_firmware_upgrade.sh fru $IMAGE 2"
 		;;
 	*)
-		echo "Invalid ExtendedVersion: ${EXTENDED_VERSION}. Please check MANIFEST file!"
-		exit 1
+		refuse "unknown ExtendedVersion ${EXTENDED_VERSION} in the MANIFEST"
 		;;
 esac
 
 
 if [ -z "$IMAGE" ]
 then
-	echo "ERROR: The image file: No such file or directory"
-	exit 1
+	refuse "the package has no firmware image file"
+fi
+if [ "$(echo "$IMAGE" | wc -l)" -ne 1 ]
+then
+	refuse "the package has more than one firmware image file"
 fi
 
 if ! eval "$CMD";

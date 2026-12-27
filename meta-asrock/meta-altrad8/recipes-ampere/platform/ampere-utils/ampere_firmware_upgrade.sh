@@ -1,15 +1,24 @@
 #!/bin/bash
 # shellcheck disable=SC2046
 
+# shellcheck source=ampere_update_status.sh
+. /usr/share/ampere-utils/ampere_update_status.sh
+
+on_exit() {
+	local rc=$?
+	update_finish "$rc"
+}
+
 do_fru_upgrade() {
 	FRU_DEVICE="/sys/bus/i2c/devices/12-0050/eeprom"
 
 	if ! command -v ampere_fru_upgrade;
 	then
-		echo "Bypass fru update as no ampere_fru_upgrade available"
-		exit
+		fail "the BMC has no FRU update tool (ampere_fru_upgrade)"
 	fi
-	ampere_fru_upgrade -d $FRU_DEVICE -f "$IMAGE"
+	update_stage writing 30 "Writing the FRU EEPROM"
+	ampere_fru_upgrade -d $FRU_DEVICE -f "$IMAGE" ||
+		fail "the FRU EEPROM could not be written"
 
 	systemctl restart xyz.openbmc_project.FruDevice.service
 }
@@ -20,13 +29,13 @@ do_smpmpro_upgrade() {
 
 	if ! command -v ampere_eeprom_prog;
 	then
-		echo "Bypass SCP firmware update as no ampere_eeprom_prog available"
-		exit
+		fail "the BMC has no EEPROM programming tool (ampere_eeprom_prog)"
 	fi
 	echo "SECPRO mode: $SECPRO"
 	# Turn off the Host if it is currently ON
 	chassisstate=$(obmcutil chassisstate | awk -F. '{print $NF}')
 	echo "Current Chassis State: $chassisstate"
+	update_stage preparing 21 "Powering off the host"
 	if [ "$chassisstate" == 'On' ];
 	then
 		echo "Turning the Chassis off"
@@ -47,8 +56,7 @@ do_smpmpro_upgrade() {
 
 			if [ "$cnt" == "0" ];
 			then
-				echo "--- Error : Failed turning the Chassis off"
-				exit 1
+				fail "the host could not be powered off"
 			fi
 		done
 	fi
@@ -68,12 +76,20 @@ do_smpmpro_upgrade() {
 		echo "Run update secondary Boot EEPROM"
 		gpioset $(gpiofind i2c-backup-sel)=0       # Second EEPROM
 	else
-		echo "Please choose Main (1) or Second EEPROM (2)"
-		exit 0
+		gpioset $(gpiofind spi0-program-sel)=1
+		fail "no EEPROM was chosen: use 1 (main) or 2 (failover)"
 	fi
 
 	# Write Firmware to EEPROM and read back for validation
-	ampere_eeprom_prog -b $I2C_BUS_DEV -s $EEPROM_ADDR -p -f "$IMAGE"
+	update_stage writing 30 "Writing and checking the $UPDATE_DEVICE"
+	if ! ampere_eeprom_prog -b $I2C_BUS_DEV -s $EEPROM_ADDR -p -f "$IMAGE"; then
+		gpioset $(gpiofind i2c-backup-sel)=1
+		gpioset $(gpiofind spi0-program-sel)=1
+		if [[ $SECPRO == 1 ]]; then
+			gpioset $(gpiofind host0-special-boot)=0
+		fi
+		fail "the EEPROM could not be written, or did not match the image when read back"
+	fi
 
 	# Switch EEPROM control to Host
 	# 08 is BMC_GPIOB0_I2C_BACKUP_SEL
@@ -134,14 +150,31 @@ fi
 # Restrict to flash failover in case of SECPRO
 if [ $SECPRO == 1 ] && [ "$DEV_SEL" == 2 ]; then
 	echo "Not allow to flash the failover with SECPRO image"
-	exit
+	update_event UpdateNotApplicable "$(basename "$IMAGE") (a SECPRO image)" "SCP firmware (failover EEPROM)" 4
+	exit 1
 fi
 
 case $TYPE in
 	"smpmpro" | "eeprom")
+		if [[ $DEV_SEL == 2 ]]; then
+			update_init "$IMAGE" "SCP firmware (failover EEPROM)"
+		else
+			update_init "$IMAGE" "SCP firmware (main EEPROM)"
+		fi
+		trap on_exit EXIT
+		[ -s "$IMAGE" ] || fail "the image file is missing or empty"
 		do_smpmpro_upgrade
+		update_done
 		;;
 	"fru")
+		update_init "$IMAGE" "motherboard FRU EEPROM"
+		trap on_exit EXIT
+		[ -s "$IMAGE" ] || fail "the image file is missing or empty"
 		do_fru_upgrade
+		update_done
+		;;
+	*)
+		echo "Unknown update type: $TYPE"
+		exit 1
 		;;
 esac

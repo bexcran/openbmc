@@ -18,6 +18,13 @@
 
 set -o errexit
 set -o nounset
+set -o pipefail
+
+# shellcheck source=ampere_update_status.sh
+. /usr/share/ampere-utils/ampere_update_status.sh
+
+SPI_TO_BMC=0
+FLASH_MSG=/run/ampere-flash-bios.msg
 
 do_probe () {
 	# Check the PNOR partition is available
@@ -37,8 +44,7 @@ do_probe () {
 	fi
 
 	if ! grep "pnor" /proc/mtd > /dev/null; then
-		echo "Error: failed to probe host SPI-NOR device"
-		exit 1
+		fail "the BMC could not find the host's SPI-NOR flash"
 	fi
 }
 
@@ -62,8 +68,7 @@ turn_host_off () {
 			fi
 
 			if [ "$cnt" == "0" ]; then
-				echo "Error: failed to turn the chassis off"
-				exit 1
+				fail "the host could not be powered off"
 			fi
 		done
 	fi
@@ -74,16 +79,16 @@ switch_spi_bus () {
 		# Switch the host SPI bus to BMC"
 		echo "Switching the host SPI bus to BMC"
 		if ! gpioset $(gpiofind spi0-program-sel)=0; then
-			echo "Error: failed to switch the host SPI bus to BMC. Please check GPIO state"
-			exit 1
+			fail "the host's SPI-NOR flash could not be connected to the BMC"
 		fi
+		SPI_TO_BMC=1
 	else
 		# Switch the host SPI bus to HOST."
 		echo "Switching the host SPI bus to Host"
 		if ! gpioset $(gpiofind spi0-program-sel)=1; then
-			echo "Error: failed to switch the host SPI bus to Host. Please check GPIO state"
-			exit 1
+			fail "the host's SPI-NOR flash could not be given back to the host"
 		fi
+		SPI_TO_BMC=0
 	fi
 }
 
@@ -105,8 +110,71 @@ do_flash() {
 			;;
 	esac
 
-	echo "Flashing firmware to ${MTD}"
-	flashcp.mtd-utils -p -v "$IMAGE" "${MTD}"
+	update_stage writing 25 "Writing the image to ${MTD}"
+	# flashcp -p rewrites only the erase blocks that differ, and checks
+	# each one after writing. Show its progress in tens of percent, as
+	# 25-85% of the whole update.
+	rm -f "$FLASH_MSG"
+	flashcp.mtd-utils -p -v "$IMAGE" "${MTD}" 2>&1 | tr '\r' '\n' |
+	{
+		last=-1
+		while IFS= read -r line; do
+			case "$line" in
+				"Processing blocks:"*)
+					pct=${line##*(}
+					pct=${pct%%%*}
+					if [ $((pct / 10)) -ne "$last" ]; then
+						last=$((pct / 10))
+						echo "Written: ${pct}%"
+						update_progress $((25 + pct * 60 / 100))
+					fi
+					;;
+				"") ;;
+				*)
+					echo "$line"
+					echo "$line" > "$FLASH_MSG"
+					;;
+			esac
+		done
+	}
+}
+
+do_verify() {
+	local dev size blocks rest
+	update_stage verifying 85 "Verifying the flash contents"
+	dev=$(grep "\"${MTD#mtd:}\"" /proc/mtd | cut -d: -f1)
+	[ -n "$dev" ] || fail "${MTD} is missing"
+	# BusyBox head has no -c, and its dd no iflag=count_bytes
+	size=$(stat -c %s "$IMAGE")
+	blocks=$((size / 4096))
+	rest=$((size % 4096))
+	if ! {
+		dd if="/dev/$dev" bs=4096 count="$blocks" 2> /dev/null
+		if [ "$rest" -gt 0 ]; then
+			dd if="/dev/$dev" bs=1 skip=$((blocks * 4096)) count="$rest" 2> /dev/null
+		fi
+	} | cmp -s - "$IMAGE"; then
+		fail "the flash contents do not match the image after writing"
+	fi
+	echo "The flash contents match the image."
+	update_progress 95
+}
+
+on_exit() {
+	local rc=$?
+	if [ "$rc" -ne 0 ] && [ -z "$UPDATE_FAILURE" ] && [ -s "$FLASH_MSG" ]; then
+		UPDATE_FAILURE="writing failed: $(cat "$FLASH_MSG")"
+	fi
+	rm -f "$FLASH_MSG"
+	# Never leave the host without its firmware
+	if [ "$SPI_TO_BMC" = 1 ]; then
+		gpioset $(gpiofind spi0-program-sel)=1 || true
+		SPI_TO_BMC=0
+	fi
+	update_finish "$rc"
+	if [ "$rc" -ne 0 ]; then
+		echo "The host was left powered off."
+	fi
 }
 
 usage () {
@@ -170,21 +238,32 @@ if [ -z "${IMAGE_TYPE}" ]; then
 	IMAGE_TYPE=full
 fi
 
-if [ ! -f "${IMAGE}" ]; then
-	echo "The image file ${IMAGE} does not exist"
-	exit 1
-fi
 
+case "$IMAGE_TYPE" in
+	full) DEVICE="host firmware (whole SPI-NOR flash)" ;;
+	tfa) DEVICE="host TF-A firmware" ;;
+	*) DEVICE="host UEFI firmware" ;;
+esac
+update_init "$IMAGE" "$DEVICE"
+trap on_exit EXIT
+
+[ -f "${IMAGE}" ] || fail "the image file ${IMAGE} does not exist"
+[ -s "${IMAGE}" ] || fail "the image file is empty"
+
+update_stage preparing 21 "Powering off the host"
 turn_host_off
 
+update_stage preparing 23 "Connecting the host's SPI-NOR flash to the BMC"
 switch_spi_bus bmc
 
 do_probe
 
 # Flash the firmware
 do_flash
+do_verify
 
 switch_spi_bus host
+update_done
 
 if [ "$chassisstate" == 'On' ]; then
 	echo "Waiting 20 seconds before turning on the host"
