@@ -8,6 +8,10 @@ SRC_URI += " \
 
 # The board silkscreen says "DIMM A1", without a bank
 PACKAGECONFIG:append = " dimm-only-locator"
+# List each firmware component the host describes in an SMBIOS type 45 record
+# (such as UEFI, TF-A and SCP) in the firmware inventory, named after the
+# component rather than its firmware ID.
+PACKAGECONFIG:append = " firmware-inventory-dbus expose-firmware-component-name"
 
 do_install:append() {
     install -d ${D}${datadir}/smbios-mdr
