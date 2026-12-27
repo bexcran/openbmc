@@ -10,6 +10,10 @@ phosphor-pid-control config.json: a 40% floor, below which some fans stall,
 drives. The old "Temperatures" PID left out DIMM H1, and was never used,
 because the JSON file took precedence.
 
+The Stepwise points are written as decimals: entity-manager publishes
+them as arrays of doubles and leaves out any whole number, which left
+swampd with no points.
+
 Upstream-Status: Pending
 
 --- a/configurations/asrock/altrad8.json
@@ -164,21 +168,21 @@ Upstream-Status: Pending
 +            "Name": "SoC",
 +            "NegativeHysteresis": 3,
 +            "Output": [
-+                40,
-+                40,
-+                50,
-+                70,
-+                85,
-+                100
++                40.0,
++                40.0,
++                50.0,
++                70.0,
++                85.0,
++                100.0
 +            ],
 +            "PositiveHysteresis": 0,
 +            "Reading": [
-+                0,
-+                45,
-+                55,
-+                65,
-+                72,
-+                80
++                0.0,
++                45.0,
++                55.0,
++                65.0,
++                72.0,
++                80.0
 +            ],
 +            "Type": "Stepwise",
 +            "Zones": [
@@ -230,13 +234,13 @@ Upstream-Status: Pending
 +            "Name": "DIMMs",
 +            "NegativeHysteresis": 3,
 +            "Output": [
-+                40,
-+                45,
-+                55,
-+                65,
-+                75,
-+                90,
-+                100
++                40.0,
++                45.0,
++                55.0,
++                65.0,
++                75.0,
++                90.0,
++                100.0
              ],
 -            "Name": "Temperatures",
 -            "NegativeHysteresis": 0,
@@ -250,13 +254,13 @@ Upstream-Status: Pending
 -            "SlewPos": 0,
 -            "Type": "Pid",
 +            "Reading": [
-+                0,
-+                45,
-+                50,
-+                55,
-+                60,
-+                65,
-+                70
++                0.0,
++                45.0,
++                50.0,
++                55.0,
++                60.0,
++                65.0,
++                70.0
 +            ],
 +            "Type": "Stepwise",
 +            "Zones": [
@@ -274,19 +278,19 @@ Upstream-Status: Pending
 +            "Name": "VRDs",
 +            "NegativeHysteresis": 3,
 +            "Output": [
-+                40,
-+                45,
-+                60,
-+                80,
-+                100
++                40.0,
++                45.0,
++                60.0,
++                80.0,
++                100.0
 +            ],
 +            "PositiveHysteresis": 0,
 +            "Reading": [
-+                0,
-+                55,
-+                65,
-+                75,
-+                85
++                0.0,
++                55.0,
++                65.0,
++                75.0,
++                85.0
 +            ],
 +            "Type": "Stepwise",
              "Zones": [
@@ -302,19 +306,19 @@ Upstream-Status: Pending
 +            "Name": "NIC",
 +            "NegativeHysteresis": 3,
 +            "Output": [
-+                40,
-+                45,
-+                65,
-+                85,
-+                100
++                40.0,
++                45.0,
++                65.0,
++                85.0,
++                100.0
 +            ],
 +            "PositiveHysteresis": 0,
 +            "Reading": [
-+                0,
-+                55,
-+                65,
-+                75,
-+                80
++                0.0,
++                55.0,
++                65.0,
++                75.0,
++                80.0
 +            ],
 +            "Type": "Stepwise",
 +            "Zones": [
@@ -342,21 +346,21 @@ Upstream-Status: Pending
 +            "Name": "NVMe",
 +            "NegativeHysteresis": 3,
 +            "Output": [
-+                40,
-+                40,
-+                50,
-+                65,
-+                80,
-+                100
++                40.0,
++                40.0,
++                50.0,
++                65.0,
++                80.0,
++                100.0
 +            ],
 +            "PositiveHysteresis": 0,
 +            "Reading": [
-+                0,
-+                45,
-+                50,
-+                55,
-+                60,
-+                65
++                0.0,
++                45.0,
++                50.0,
++                55.0,
++                60.0,
++                65.0
 +            ],
 +            "Type": "Stepwise",
 +            "Zones": [
