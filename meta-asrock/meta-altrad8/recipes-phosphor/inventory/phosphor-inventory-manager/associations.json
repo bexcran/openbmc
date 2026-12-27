@@ -203,6 +203,7 @@
                     "/xyz/openbmc_project/sensors/temperature/OCU2_Temp",
                     "/xyz/openbmc_project/sensors/temperature/OCU1_Temp",
                     "/xyz/openbmc_project/sensors/temperature/SLIM1_1_Temp",
+                    "/xyz/openbmc_project/sensors/temperature/SLIM1_2_Temp",
                     "/xyz/openbmc_project/sensors/temperature/CARD_SIDE_Temp",
                     "/xyz/openbmc_project/sensors/temperature/X550_Temp",
                     "/xyz/openbmc_project/sensors/temperature/VR_Temp",

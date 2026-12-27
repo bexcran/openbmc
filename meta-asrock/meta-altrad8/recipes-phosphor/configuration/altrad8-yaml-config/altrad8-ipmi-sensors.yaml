@@ -279,3 +279,6 @@
 58:
     <<: *TEMP_DEFAULTS
     path: /xyz/openbmc_project/sensors/temperature/SLIM1_1_Temp
+59:
+    <<: *TEMP_DEFAULTS
+    path: /xyz/openbmc_project/sensors/temperature/SLIM1_2_Temp

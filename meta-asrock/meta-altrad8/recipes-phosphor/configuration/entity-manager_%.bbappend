@@ -8,6 +8,6 @@ SRC_URI += " \
             file://0002-configurations-altrad8-Add-the-SoC-supply-currents.patch \
             file://0003-configurations-altrad8-Drop-the-second-fan-speed-sensors.patch \
             file://0004-configurations-altrad8-Rename-sensors-and-move-in-fan-control.patch \
-            file://0005-configurations-altrad8-Add-a-temperature-sensor-for-.patch \
+            file://0005-configurations-altrad8-Add-temperature-sensors-for-S.patch \
             file://0006-fru-device-Detect-16-bit-EEPROMs-that-reset-the-word.patch \
            "
