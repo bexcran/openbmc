@@ -1,0 +1,638 @@
+firmware: Say why an update failed, and how far it got
+
+When the BMC refuses an image, for example one built for another machine,
+the update task only says that it completed with errors. The reason is in
+an Update registry event in the event log. Show that event's message
+instead of telling the user to look in the event log.
+
+Host firmware is written while the BMC stays up, and its update task
+completes when the image is written. Say that the update was installed
+then, instead of waiting for a BMC restart that never comes and calling
+the update failed after five minutes. While it is written, show the
+task's percentage and the latest update event, such as "Image 'x' is
+being verified at 'host UEFI firmware'". Give up only after five minutes
+without progress.
+
+A host firmware image is only sent to the host firmware's updater when
+the update is aimed at the host firmware's inventory entry: aimed at
+the BMC, it is refused as the wrong purpose. Read the purpose from the
+package's MANIFEST and aim host firmware at the host firmware. Refuse a
+file without a MANIFEST straight away, instead of uploading it to be
+refused.
+
+Upstream-Status: Pending
+
+--- a/src/locales/en-US.json
++++ b/src/locales/en-US.json
+@@ -373,10 +373,12 @@
+         "progress": {
+             "elapsed": "{time} elapsed",
+             "uploading": "Uploading the image",
+-            "preparing": "Checking the image",
++            "preparing": "Checking and installing the image",
+             "restarting": "Writing the image and restarting the BMC. This usually takes 7 to 10 minutes. Do not remove power.",
+             "done": "The BMC is back. Refresh the application and check the version.",
+-            "failed": "The update failed. Check the event log.",
++            "installed": "The update was installed.",
++            "failed": "The update failed.",
++            "noReason": "No reason was given: check the event log.",
+             "timedOut": "The BMC has not come back after {minutes} minutes."
+         },
+         "modal": {
+@@ -399,7 +401,8 @@
+             "verifySwitch": "Verify switch",
+             "verifySwitchMessage": "Refresh the application to verify the running and backup images switched.",
+             "verifyUpdate": "Verify update",
+-            "verifyUpdateMessage": "Refresh the application to verify firmware updated successfully"
++            "verifyUpdateMessage": "Refresh the application to verify firmware updated successfully",
++            "notAPackage": "This file is not a firmware update package: it is not a tar file with a MANIFEST."
+         }
+     },
+     "pageInventory": {
+--- a/src/utilities/firmwareUpdateWatcher.js
++++ b/src/utilities/firmwareUpdateWatcher.js
+@@ -1,28 +1,68 @@
+ /**
+- * Follows a BMC update from the end of the upload until the BMC is back.
++ * Follows an update from the end of the upload until it is over.
+  *
+- * The image is written to flash while the BMC shuts down, with its web server
+- * stopped, so the only signs are the update task, the BMC going away and the
+- * BMC coming back.
++ * A BMC image is written to flash while the BMC shuts down, with its web
++ * server stopped, so the only signs are the update task, the BMC going away
++ * and the BMC coming back. A host firmware image is written while the BMC
++ * stays up: the task reports its progress and completes, and the flashing
++ * scripts log each stage as a Redfish Update registry event.
++ *
++ * When an update fails or is refused, the reason is in an Update event in
++ * the event log, not in the task.
+  */
+ export const POLL_MS = 5000;
+ // The BMC is slow: a shorter silence can be a busy web server, not a restart
+ export const MIN_DOWN_MS = 60 * 1000;
++// How long the task may go without progress before the update is given up
+ export const PREPARE_LIMIT_MS = 5 * 60 * 1000;
+ export const RESTART_LIMIT_MS = 20 * 60 * 1000;
++// How long to wait for the event that gives the reason for a failure
++export const REASON_WAIT_MS = 10 * 1000;
+ 
++const COMPLETED_CHECKS = 6;
+ const FAILED_TASK_STATES = ['Exception', 'Killed', 'Cancelled'];
++const PROBLEM_SEVERITIES = ['Warning', 'Critical'];
++
++/**
++ * Picks the Update registry events logged since the task started.
++ * @param {object[]|undefined} entries - event log entries
++ * @param {string|undefined} since - the task's StartTime
++ * @returns {object[]} oldest first
++ */
++export function updateEventsSince(entries, since) {
++  const start = since ? Date.parse(since) : NaN;
++  return (entries ?? [])
++    .filter(
++      (entry) =>
++        /^Update\.\d+\.\d+\.\w+$/.test(entry?.MessageId ?? '') &&
++        (Number.isNaN(start) || Date.parse(entry.Created) >= start),
++    )
++    .sort((a, b) => Date.parse(a.Created) - Date.parse(b.Created));
++}
+ 
+ /**
+  * @param {object} options
+  * @param {() => Promise<boolean>} options.isBmcUp
+- * @param {() => Promise<string|undefined>} options.getTaskState
+- * @param {(stage: 'preparing'|'restarting'|'done'|'failed'|'timedOut') => void}
+- *   options.onStage - called when the stage changes
++ * @param {() => Promise<object|undefined>} options.getTask - the update task
++ * @param {() => Promise<object[]|undefined>} options.getEvents - event log
++ *   entries
++ * @param {(stage: 'preparing'|'restarting'|'done'|'installed'|'failed'|
++ *   'timedOut') => void} options.onStage - called when the stage changes
++ * @param {(detail: {percent?: number, message?: string}) => void}
++ *   [options.onDetail] - called with the task's progress and the latest
++ *   update event, or the reason for a failure
+  * @returns {() => void} stops watching
+  */
+-export function watchFirmwareUpdate({ isBmcUp, getTaskState, onStage }) {
+-  const started = Date.now();
++export function watchFirmwareUpdate({
++  isBmcUp,
++  getTask,
++  getEvents,
++  onStage,
++  onDetail = () => {},
++}) {
++  let lastProgressAt = Date.now();
++  let lastPercent;
++  let completedChecks = 0;
+   let downSince = null;
+   let stage = null;
+   let timerId = null;
+@@ -34,6 +74,37 @@
+     onStage(next);
+   };
+ 
++  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
++
++  const eventsFor = async (task) =>
++    updateEventsSince(
++      await getEvents().catch(() => undefined),
++      task?.StartTime,
++    );
++
++  // The event can reach the event log a little after the task fails
++  const failureReason = async (task) => {
++    const deadline = Date.now() + REASON_WAIT_MS;
++    for (;;) {
++      const problem = (await eventsFor(task))
++        .filter((event) =>
++          PROBLEM_SEVERITIES.includes(event.Severity ?? event.MessageSeverity),
++        )
++        .pop();
++      if (problem || stopped || Date.now() >= deadline) {
++        return problem?.Message;
++      }
++      await sleep(POLL_MS / 2);
++    }
++  };
++
++  const fail = async (task) => {
++    const message = task ? await failureReason(task) : undefined;
++    if (stopped) return;
++    onDetail({ message });
++    setStage('failed');
++  };
++
+   const check = async () => {
+     const up = await isBmcUp();
+     if (stopped) return true;
+@@ -56,13 +127,42 @@
+ 
+     downSince = null;
+     setStage('preparing');
+-    const taskState = await getTaskState();
++    const task = await getTask().catch(() => undefined);
+     if (stopped) return true;
+-    if (
+-      FAILED_TASK_STATES.includes(taskState) ||
+-      Date.now() - started >= PREPARE_LIMIT_MS
+-    ) {
+-      setStage('failed');
++
++    if (FAILED_TASK_STATES.includes(task?.TaskState)) {
++      await fail(task);
++      return true;
++    }
++
++    // The flashing scripts move the percentage on at each stage, so the
++    // event log, which is slow to read, is only read when it moves
++    const percent = task?.PercentComplete;
++    const completed = task?.TaskState === 'Completed';
++    // The event that says a host update succeeded can come a little after
++    // the task completes; a BMC update completes and then restarts the BMC
++    const lookForSuccess = completed && completedChecks < COMPLETED_CHECKS;
++    if (task && (percent !== lastPercent || lookForSuccess)) {
++      if (completed) completedChecks += 1;
++      const events = await eventsFor(task);
++      if (stopped) return true;
++      lastPercent = percent;
++      lastProgressAt = Date.now();
++      onDetail({ percent, message: events.at(-1)?.Message });
++
++      // Host firmware: the BMC does not restart, the flashing script says
++      // when it is done
++      if (
++        completed &&
++        events.some((event) => event.MessageId.endsWith('.UpdateSuccessful'))
++      ) {
++        setStage('installed');
++        return true;
++      }
++    }
++
++    if (Date.now() - lastProgressAt >= PREPARE_LIMIT_MS) {
++      await fail(task);
+       return true;
+     }
+     return false;
+--- a/src/views/Operations/Firmware/FirmwareFormUpdate.vue
++++ b/src/views/Operations/Firmware/FirmwareFormUpdate.vue
+@@ -36,6 +36,7 @@
+         v-if="stage"
+         :stage="stage"
+         :upload-percent="uploadPercent"
++        :detail="detail"
+       />
+     </div>
+ 
+@@ -59,6 +60,7 @@
+   POLL_MS,
+   watchFirmwareUpdate,
+ } from '@/utilities/firmwareUpdateWatcher';
++import { readManifest } from '@/utilities/firmwarePackage';
+ 
+ export default {
+   components: { FirmwareUpdateProgress, FormFile, ModalUpdateFirmware },
+@@ -82,6 +84,7 @@
+   data() {
+     return {
+       stage: null,
++      detail: {},
+       uploadPercent: 0,
+       showUpdateModal: false,
+       file: null,
+@@ -109,13 +112,31 @@
+     this.stopWatching?.();
+   },
+   methods: {
+-    updateFirmware() {
++    // The BMC sends a host firmware image to the host firmware's updater
++    // only when the update is aimed at the host firmware
++    async uploadTargets(manifest) {
++      if (manifest.purpose?.split('.').pop() !== 'Host') return undefined;
++      await this.$store.dispatch('firmware/getActiveBiosFirmware');
++      const id = this.$store.state.firmware.biosActiveFirmwareId;
++      return id
++        ? [`/redfish/v1/UpdateService/FirmwareInventory/${id}`]
++        : undefined;
++    },
++    async updateFirmware() {
+       this.stopWatching?.();
+       this.uploadPercent = 0;
++      this.detail = {};
++      const manifest = await readManifest(this.file).catch(() => undefined);
++      if (!manifest) {
++        this.errorToast(this.$t('pageFirmware.toast.notAPackage'));
++        return;
++      }
++      const targets = await this.uploadTargets(manifest).catch(() => undefined);
+       this.stage = 'uploading';
+       this.$store
+         .dispatch('firmware/uploadFirmware', {
+           image: this.file,
++          targets,
+           onProgress: (percent) => (this.uploadPercent = percent),
+         })
+         .then((response) => this.watchUpdate(response?.data?.['@odata.id']))
+@@ -134,14 +155,16 @@
+           })
+             .then(({ ok }) => ok)
+             .catch(() => false),
+-        getTaskState: () =>
++        getTask: () =>
+           taskUri
+-            ? api
+-                .get(taskUri)
+-                .then(({ data }) => data?.TaskState)
+-                .catch(() => undefined)
++            ? api.get(taskUri).then(({ data }) => data)
+             : Promise.resolve(undefined),
++        getEvents: () =>
++          api
++            .get('/redfish/v1/Systems/system/LogServices/EventLog/Entries')
++            .then(({ data }) => data?.Members),
+         onStage: (stage) => (this.stage = stage),
++        onDetail: (detail) => (this.detail = detail),
+       });
+     },
+     onSubmitUpload() {
+--- a/src/views/Operations/Firmware/FirmwareUpdateProgress.vue
++++ b/src/views/Operations/Firmware/FirmwareUpdateProgress.vue
+@@ -1,11 +1,19 @@
+ <template>
+   <div class="mt-3" data-test-id="firmware-update-progress">
+     <p class="mb-1" role="status">{{ message }}</p>
++    <p
++      v-if="detailText"
++      class="mb-1"
++      :class="{ 'text-danger': stage === 'failed' }"
++      data-test-id="firmware-update-detail"
++    >
++      {{ detailText }}
++    </p>
+     <template v-if="isActive">
+       <b-progress :max="100" height="1.25rem">
+         <b-progress-bar
+           :value="percent"
+-          :label="stage === 'uploading' ? `${percent}%` : ''"
++          :label="showsPercent ? `${percent}%` : ''"
+           :aria-label="message"
+         />
+       </b-progress>
+@@ -33,6 +41,12 @@
+       type: Number,
+       default: 0,
+     },
++    // The update task's progress and the latest update event, or the reason
++    // for a failure
++    detail: {
++      type: Object,
++      default: () => ({}),
++    },
+   },
+   data() {
+     return {
+@@ -52,9 +66,28 @@
+       const seconds = String(this.elapsedSeconds % 60).padStart(2, '0');
+       return `${Math.floor(this.elapsedSeconds / 60)}:${seconds}`;
+     },
++    taskPercent() {
++      const percent = this.detail?.percent;
++      return Number.isInteger(percent) && percent > 0 ? percent : null;
++    },
++    showsPercent() {
++      return (
++        this.stage === 'uploading' ||
++        (this.stage === 'preparing' && this.taskPercent !== null)
++      );
++    },
++    detailText() {
++      if (this.stage === 'failed') {
++        return (
++          this.detail?.message ?? this.$t('pageFirmware.progress.noReason')
++        );
++      }
++      if (this.stage === 'preparing') return this.detail?.message ?? '';
++      return '';
++    },
+     percent() {
+       if (this.stage === 'uploading') return this.uploadPercent;
+-      if (this.stage === 'preparing') return 0;
++      if (this.stage === 'preparing') return this.taskPercent ?? 0;
+       return Math.min(
+         95,
+         Math.round((this.elapsedSeconds * 100) / USUAL_RESTART_SECONDS),
+--- a/tests/unit/Utilities/firmwareUpdateWatcher.spec.js
++++ b/tests/unit/Utilities/firmwareUpdateWatcher.spec.js
+@@ -1,23 +1,36 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import {
+   watchFirmwareUpdate,
++  updateEventsSince,
+   PREPARE_LIMIT_MS,
+   RESTART_LIMIT_MS,
+ } from '@/utilities/firmwareUpdateWatcher';
+ 
++const START = '2026-12-27T01:14:23+00:00';
++const event = (created, id, message, severity = 'OK') => ({
++  Created: created,
++  MessageId: `Update.1.2.${id}`,
++  Message: message,
++  Severity: severity,
++});
++
+ describe('watchFirmwareUpdate', () => {
+-  let up, taskState, stages, stop;
++  let up, task, events, stages, details, stop;
+   const minutes = (count) => vi.advanceTimersByTimeAsync(count * 60000);
+ 
+   beforeEach(() => {
+     vi.useFakeTimers();
+     up = true;
+-    taskState = 'Running';
++    task = { TaskState: 'Running', PercentComplete: 0, StartTime: START };
++    events = [];
+     stages = [];
++    details = [];
+     stop = watchFirmwareUpdate({
+       isBmcUp: async () => up,
+-      getTaskState: async () => taskState,
++      getTask: async () => task,
++      getEvents: async () => events,
+       onStage: (stage) => stages.push(stage),
++      onDetail: (detail) => details.push(detail),
+     });
+   });
+   afterEach(() => {
+@@ -27,7 +40,7 @@
+ 
+   it('follows an update until the BMC is back', async () => {
+     await minutes(1);
+-    taskState = 'Completed';
++    task = { ...task, TaskState: 'Completed' };
+     up = false;
+     await minutes(8);
+     up = true;
+@@ -43,15 +56,61 @@
+     expect(stages).toEqual(['preparing', 'restarting', 'preparing']);
+   });
+ 
+-  it('reports a failed task', async () => {
+-    taskState = 'Exception';
++  it('gives the reason for a refused image', async () => {
++    events = [
++      event('2026-12-27T01:00:00+00:00', 'UpdateSuccessful', 'Old', 'OK'),
++      event(
++        '2026-12-27T01:14:25+00:00',
++        'UpdateNotApplicable',
++        "Image 'x built for machine altrad8-1l' was not applicable to device 'this BMC (machine altrad8)'.",
++        'Warning',
++      ),
++    ];
++    task = { ...task, TaskState: 'Exception' };
++    await minutes(1);
++    expect(stages).toEqual(['preparing', 'failed']);
++    expect(details.at(-1).message).toContain('altrad8-1l');
++  });
++
++  it('waits a little for the reason to be logged', async () => {
++    task = { ...task, TaskState: 'Exception' };
++    await vi.advanceTimersByTimeAsync(2000);
++    events = [event(START, 'VerificationFailed', 'Bad image', 'Critical')];
++    await minutes(1);
++    expect(stages).toEqual(['preparing', 'failed']);
++    expect(details.at(-1).message).toBe('Bad image');
++  });
++
++  it('fails without a reason when none is logged', async () => {
++    task = { ...task, TaskState: 'Exception' };
+     await minutes(1);
+     expect(stages).toEqual(['preparing', 'failed']);
++    expect(details.at(-1).message).toBeUndefined();
++  });
++
++  it('shows the progress of a host update until it is installed', async () => {
++    await minutes(0.2);
++    task = { ...task, PercentComplete: 55 };
++    events = [event(START, 'InstallingOnComponent', 'Installing')];
++    await minutes(0.2);
++    expect(details.at(-1)).toEqual({ percent: 55, message: 'Installing' });
++    task = { ...task, PercentComplete: 100, TaskState: 'Completed' };
++    events = [...events, event(START, 'UpdateSuccessful', 'Updated')];
++    await minutes(0.2);
++    expect(stages).toEqual(['preparing', 'installed']);
++  });
++
++  it('keeps going while there is progress', async () => {
++    for (let percent = 10; percent <= 90; percent += 10) {
++      task = { ...task, PercentComplete: percent };
++      await minutes(2);
++    }
++    expect(stages).toEqual(['preparing']);
+   });
+ 
+   it('reports a BMC that never restarts', async () => {
+-    taskState = 'Completed';
+-    await vi.advanceTimersByTimeAsync(PREPARE_LIMIT_MS + 10000);
++    task = { ...task, TaskState: 'Completed' };
++    await vi.advanceTimersByTimeAsync(PREPARE_LIMIT_MS + 60000);
+     expect(stages).toEqual(['preparing', 'failed']);
+   });
+ 
+@@ -68,3 +127,18 @@
+     expect(stages).toEqual(['preparing']);
+   });
+ });
++
++describe('updateEventsSince', () => {
++  it('keeps Update events from the start of the task, oldest first', () => {
++    const entries = [
++      event('2026-12-27T01:20:00+00:00', 'UpdateSuccessful', 'b'),
++      { ...event(START, 'X', 'other'), MessageId: 'OpenBMC.0.1.X' },
++      event('2026-12-27T01:00:00+00:00', 'UpdateSuccessful', 'old'),
++      event('2026-12-27T01:15:00+00:00', 'VerifyingAtComponent', 'a'),
++    ];
++    expect(updateEventsSince(entries, START).map((e) => e.Message)).toEqual([
++      'a',
++      'b',
++    ]);
++  });
++});
+--- /dev/null
++++ b/src/utilities/firmwarePackage.js
+@@ -0,0 +1,67 @@
++/**
++ * Reads what an update package is for, from the MANIFEST in its tar file,
++ * without reading the images.
++ */
++const BLOCK = 512;
++const MAX_ENTRIES = 64;
++
++const readBytes = (blob) =>
++  typeof blob.arrayBuffer === 'function'
++    ? blob.arrayBuffer()
++    : new Promise((resolve, reject) => {
++        const reader = new FileReader();
++        reader.onload = () => resolve(reader.result);
++        reader.onerror = () => reject(reader.error);
++        reader.readAsArrayBuffer(blob);
++      });
++
++const text = (bytes) =>
++  new TextDecoder().decode(bytes).replace(/\0[\s\S]*$/, '');
++
++/**
++ * @param {Blob} file - the update package
++ * @returns {Promise<object|undefined>} the MANIFEST's fields, or undefined
++ *   when the file is not a tar file with a MANIFEST
++ */
++export async function readManifest(file) {
++  let offset = 0;
++  for (let entry = 0; entry < MAX_ENTRIES; entry++) {
++    if (offset + BLOCK > file.size) return undefined;
++    const header = new Uint8Array(
++      await readBytes(file.slice(offset, offset + BLOCK)),
++    );
++    const name = text(header.subarray(0, 100));
++    if (!name) return undefined; // the end of the archive
++    if (text(header.subarray(257, 262)) !== 'ustar' && entry === 0) {
++      // old tar files have no magic: check the header checksum instead
++      const stored = parseInt(text(header.subarray(148, 156)).trim(), 8);
++      let sum = 0;
++      header.forEach((byte, i) => (sum += i >= 148 && i < 156 ? 32 : byte));
++      if (stored !== sum) return undefined;
++    }
++    const size = parseInt(text(header.subarray(124, 136)).trim() || '0', 8);
++    if (Number.isNaN(size)) return undefined;
++    offset += BLOCK;
++    if (name.replace(/^\.\//, '') === 'MANIFEST') {
++      const fields = {};
++      text(new Uint8Array(await readBytes(file.slice(offset, offset + size))))
++        .split('\n')
++        .forEach((line) => {
++          const at = line.indexOf('=');
++          if (at > 0) fields[line.slice(0, at)] ??= line.slice(at + 1);
++        });
++      return fields;
++    }
++    offset += Math.ceil(size / BLOCK) * BLOCK;
++  }
++  return undefined;
++}
++
++/**
++ * @param {Blob} file - the update package
++ * @returns {Promise<string|undefined>} 'BMC', 'Host' or another purpose
++ */
++export async function readPurpose(file) {
++  const manifest = await readManifest(file).catch(() => undefined);
++  return manifest?.purpose?.split('.').pop();
++}
+--- /dev/null
++++ b/tests/unit/Utilities/firmwarePackage.spec.js
+@@ -0,0 +1,64 @@
++import { describe, expect, it } from 'vitest';
++import { readManifest, readPurpose } from '@/utilities/firmwarePackage';
++
++// A tar file made of the given entries, as tar writes it
++const tar = (entries) => {
++  const blocks = [];
++  for (const [name, content] of entries) {
++    const data = new TextEncoder().encode(content);
++    const header = new Uint8Array(512);
++    const put = (offset, value) =>
++      header.set(new TextEncoder().encode(value), offset);
++    put(0, name);
++    put(100, '0000644\0');
++    put(124, data.length.toString(8).padStart(11, '0') + '\0');
++    put(156, '0');
++    put(257, 'ustar\0');
++    header.fill(32, 148, 156);
++    const sum = header.reduce((total, byte) => total + byte, 0);
++    put(148, sum.toString(8).padStart(6, '0') + '\0 ');
++    blocks.push(header);
++    const padded = new Uint8Array(Math.ceil(data.length / 512) * 512);
++    padded.set(data);
++    blocks.push(padded);
++  }
++  blocks.push(new Uint8Array(1024));
++  return new Blob(blocks);
++};
++
++const HOST_MANIFEST =
++  'purpose=xyz.openbmc_project.Software.Version.VersionPurpose.Host\n' +
++  'version=26.12.10-117\nExtendedVersion=primary\n';
++
++describe('readManifest', () => {
++  it('finds the MANIFEST after other files', async () => {
++    const file = tar([
++      ['image.bin', 'x'.repeat(1300)],
++      ['MANIFEST', HOST_MANIFEST],
++    ]);
++    expect(await readManifest(file)).toEqual({
++      purpose: 'xyz.openbmc_project.Software.Version.VersionPurpose.Host',
++      version: '26.12.10-117',
++      ExtendedVersion: 'primary',
++    });
++    expect(await readPurpose(file)).toBe('Host');
++  });
++
++  it('accepts ./MANIFEST', async () => {
++    const file = tar([
++      ['./MANIFEST', 'purpose=a.b.VersionPurpose.BMC\n'],
++      ['./image-rofs', 'y'],
++    ]);
++    expect(await readPurpose(file)).toBe('BMC');
++  });
++
++  it('gives nothing for a package without a MANIFEST', async () => {
++    expect(await readManifest(tar([['image.bin', 'z']]))).toBeUndefined();
++  });
++
++  it('gives nothing for a file that is not a tar file', async () => {
++    const junk = new Blob([new Uint8Array(4096).fill(7)]);
++    expect(await readPurpose(junk)).toBeUndefined();
++    expect(await readPurpose(new Blob(['short']))).toBeUndefined();
++  });
++});
