@@ -276,3 +276,6 @@
     multiplierM: 40
     rExp: -2
     path: /xyz/openbmc_project/sensors/current/RCA_VRD_Curr
+58:
+    <<: *TEMP_DEFAULTS
+    path: /xyz/openbmc_project/sensors/temperature/SLIM1_1_Temp
