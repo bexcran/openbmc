@@ -1,0 +1,130 @@
+bmc: Say why an update image was refused
+
+When an uploaded image is refused, for example because it was built for
+another machine, the reason goes only to phosphor-logging. bmcweb shows
+journal events in the Redfish event log, not phosphor-logging entries, so a
+Redfish client or the web UI sees at most that the update task was aborted.
+
+Log a standard Redfish Update registry event with the reason as well, such
+as "Image '<version> built for machine altrad8-1l' was not applicable to
+device 'this BMC (machine altrad8)'."
+
+Upstream-Status: Pending
+
+--- a/bmc/update_manager.cpp	2026-12-26 17:58:22.690167145 -0700
++++ b/bmc/update_manager.cpp	2026-12-26 18:01:17.987868312 -0700
+@@ -11,6 +11,9 @@
+ #include <xyz/openbmc_project/Common/error.hpp>
+ #include <xyz/openbmc_project/Software/Image/error.hpp>
+ 
++#include <systemd/sd-journal.h>
++
++#include <algorithm>
+ #include <filesystem>
+ 
+ PHOSPHOR_LOG2_USING;
+@@ -31,6 +34,27 @@
+ using InternalFail = SoftwareLogging::image::InternalFailure;
+ using ImageFail = SoftwareLogging::image::ImageFailure;
+ 
++/*
++ * Tell the user why an image was refused, in the Redfish event log. The
++ * errors reported to phosphor-logging below are not shown there when bmcweb
++ * builds the event log from the journal, and a Redfish client otherwise sees
++ * only that its update task was aborted.
++ */
++static void logUpdateEvent(const char* message, const std::string& image,
++                           const std::string& device)
++{
++    std::string argImage = image;
++    std::string argDevice = device;
++    // commas separate the arguments
++    std::replace(argImage.begin(), argImage.end(), ',', ';');
++    std::replace(argDevice.begin(), argDevice.end(), ',', ';');
++    sd_journal_send("MESSAGE=Firmware update: %s: %s on %s", message,
++                    argImage.c_str(), argDevice.c_str(), "PRIORITY=%d", 3,
++                    "REDFISH_MESSAGE_ID=Update.1.2.%s", message,
++                    "REDFISH_MESSAGE_ARGS=%s,%s", argImage.c_str(),
++                    argDevice.c_str(), NULL);
++}
++
+ void Manager::processImageFailed(sdbusplus::message::unix_fd image,
+                                  std::string& id)
+ {
+@@ -69,6 +93,7 @@
+     if (!mkdtemp(tmpDir.data()))
+     {
+         error("Error ({ERRNO}) occurred during mkdtemp", "ERRNO", errno);
++        logUpdateEvent("TransferFailed", "uploaded file", "the BMC");
+         processImageFailed(image, id);
+         report<SoftwareErrors::InternalFailure>(InternalFail::FAIL("mkdtemp"));
+         co_return;
+@@ -82,6 +107,9 @@
+     if (!softwareUtils::unTar(image, tmpDirPath.string()))
+     {
+         error("Error occurred during untar");
++        logUpdateEvent("VerificationFailed",
++                       "uploaded file (not a firmware update package)",
++                       "the BMC");
+         processImageFailed(image, id);
+         report<SoftwareErrors::UnTarFailure>(
+             UnTarFail::PATH(tmpDirPath.c_str()));
+@@ -96,6 +124,9 @@
+     if (version.empty())
+     {
+         error("Unable to read version from manifest file");
++        logUpdateEvent("VerificationFailed",
++                       "uploaded package (its MANIFEST has no version)",
++                       "the BMC");
+         processImageFailed(image, id);
+         report<SoftwareErrors::ManifestFileFailure>(
+             ManifestFail::PATH(manifestPath.string().c_str()));
+@@ -126,6 +157,9 @@
+             error(
+                 "BMC upgrade: Machine name doesn't match: {CURRENT_MACHINE} vs {NEW_MACHINE}",
+                 "CURRENT_MACHINE", currMachine, "NEW_MACHINE", machineStr);
++            logUpdateEvent("UpdateNotApplicable",
++                           version + " built for machine " + machineStr,
++                           "this BMC (machine " + currMachine + ")");
+             processImageFailed(image, id);
+             report<SoftwareErrors::ImageFailure>(
+                 ImageFail::FAIL("Machine name does not match"),
+@@ -146,6 +180,8 @@
+     if (purposeString.empty())
+     {
+         error("Unable to read purpose from manifest file");
++        logUpdateEvent("VerificationFailed",
++                       version + " (its MANIFEST has no purpose)", "the BMC");
+         processImageFailed(image, id);
+         report<SoftwareErrors::ManifestFileFailure>(
+             ManifestFail::PATH(manifestPath.string().c_str()));
+@@ -165,6 +201,9 @@
+     if (!verifyImagePurpose(purpose, itemUpdater.type))
+     {
+         error("Purpose ({PURPOSE}) is not supported", "PURPOSE", purpose);
++        logUpdateEvent("UpdateNotApplicable",
++                       version + " (purpose " + purposeString + ")",
++                       "this BMC");
+         processImageFailed(image, id);
+         report<SoftwareErrors::ImageFailure>(
+             ImageFail::FAIL("Purpose is not supported"),
+@@ -189,6 +228,7 @@
+     {
+         error("Failed to rename {SRC} to {DST}: {ERROR}", "SRC", tmpDirPath,
+               "DST", imageDirPath, "ERROR", ec.message());
++        logUpdateEvent("TransferFailed", version, "the BMC");
+         processImageFailed(image, id);
+         report<SoftwareErrors::InternalFailure>(InternalFail::FAIL("rename"));
+         co_return;
+@@ -203,6 +243,11 @@
+     if (state != ActivationIntf::Activations::Ready)
+     {
+         error("Software image is invalid");
++        logUpdateEvent("VerificationFailed",
++                       version + " (incomplete or damaged image files)",
++                       purpose == Version::VersionPurpose::Host
++                           ? "host firmware"
++                           : "the BMC");
+         processImageFailed(image, id);
+         report<SoftwareErrors::ImageFailure>(
+             ImageFail::FAIL("Image is invalid"),
