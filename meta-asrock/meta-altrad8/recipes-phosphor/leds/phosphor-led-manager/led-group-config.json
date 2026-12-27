@@ -4,7 +4,7 @@
 			"group": "bmc_booted",
 			"members": [
 				{
-					"Name": "heartbeat",
+					"Name": "platform_heartbeat_green",
 					"Action": "Blink",
 					"Priority": "Blink",
 					"DutyOn": 50,
@@ -16,7 +16,7 @@
 			"group": "gpio_fault",
 			"members": [
 				{
-					"Name": "fault",
+					"Name": "platform_fault_red",
 					"Action": "On",
 					"DutyOn": 50,
 					"Period": 0,
