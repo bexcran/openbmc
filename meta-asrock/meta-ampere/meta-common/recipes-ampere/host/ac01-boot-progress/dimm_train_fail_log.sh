@@ -38,7 +38,7 @@ parse_phy_syndrome_s1_type() {
 	if [ $lbit == 1 ]; then
 		lMsg="Lower Nibble: No rising edge error"
 	fi
-	echo "Slice $slice: $uMsg, $lMsg"
+	echo "Slice $slice: $uMsg; $lMsg"
 }
 
 parse_phy_syndrome() {
@@ -95,7 +95,6 @@ log_err_to_redfish_err() {
 
 	# PHY sysdrom errors
 	fType=""
-	redfisComp="DIMM"
 	redfisMsg=""
 	if [ $trErrType == 1 ]; then
 		fType="PHY training failure"
@@ -109,10 +108,19 @@ log_err_to_redfish_err() {
 		redfisMsg="NA"
 	fi
 
-	#smg=$("DDR training: MCU rank $rank: $fType: $redfisMsg")
+	# bmcweb drops events with message IDs it does not know, such as
+	# Ampere's own OpenBMC.0.1.AmpereCritical, so use a standard message:
+	# "The resource property %1 has detected errors of type '%2'."
+	# The arguments are separated by commas, so they must not contain any.
+	local slots=(A B C D E F G H)
+	if [ "$channel" -lt ${#slots[@]} ]; then
+		redfisComp="DIMM ${slots[$channel]}1"
+	else
+		redfisComp="DIMM channel $channel"
+	fi
 	log_ampere_oem_redfish_event \
-		"" 2 "" "OpenBMC.0.1.AmpereCritical" \
-		$redfisComp "Slot $channel MCU rank $rank: $fType: $redfisMsg"
+		"" 2 "" "ResourceEvent.1.3.ResourceErrorsDetected" \
+		"$redfisComp" "rank $rank $fType: $redfisMsg"
 }
 
 log_err_to_sel_err() {

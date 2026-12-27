@@ -51,6 +51,8 @@ function update_boot_progress()
 	update_boot_progress_last_state_time
 }
 
+# Completes the event log message "BIOS firmware panic occurred due to %1."
+# No commas: they separate the message arguments.
 function get_boot_stage_string()
 {
 	bootstage=$1
@@ -59,42 +61,42 @@ function get_boot_stage_string()
 	case $bootstage in
 
 		00)
-			boot_stage_str="SMpro"
+			boot_stage_str="an SMpro firmware failure"
 			;;
 
 		01)
-			boot_stage_str="PMpro"
+			boot_stage_str="a PMpro firmware failure"
 			;;
 
 		02)
-			boot_stage_str="TF-A BL1 (Code=${ueficode})"
+			boot_stage_str="a TF-A BL1 failure (code ${ueficode})"
 			;;
 
 		03)
-			boot_stage_str="DDR initialization (Code=${ueficode})"
+			boot_stage_str="a DDR initialization failure (code ${ueficode})"
 			;;
 
 		04)
-			boot_stage_str="DDR training progress (Code=${ueficode})"
+			boot_stage_str="a DIMM training failure (code ${ueficode})"
 			;;
 
 		05)
-			boot_stage_str="TF-A BL2 (Code=${ueficode})"
+			boot_stage_str="a TF-A BL2 failure (code ${ueficode})"
 			;;
 
 		06)
-			boot_stage_str="TF-A BL31 (Code=${ueficode})"
+			boot_stage_str="a TF-A BL31 failure (code ${ueficode})"
 			;;
 
 		07)
-			boot_stage_str="TF-A BL32 (Code=${ueficode})"
+			boot_stage_str="a TF-A BL32 failure (code ${ueficode})"
 			;;
 
 		08)
-			boot_stage_str="UEFI booting (UEFI Code=${ueficode})"
+			boot_stage_str="a UEFI failure (code ${ueficode})"
 			;;
 		09)
-			boot_stage_str="OS booting"
+			boot_stage_str="an OS boot failure"
 			;;
 
 	esac
