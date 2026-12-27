@@ -1,0 +1,82 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 10:31:08 -0700
+Subject: [PATCH] fru-device: Detect 16-bit EEPROMs that reset the word address
+
+isDevice16BitMode1() writes a zero byte, then reads offset 0 eight times:
+an 8-bit EEPROM returns byte 0 every time, while a 16-bit EEPROM takes
+the offset as the high address byte and keeps reading forward. Some
+16-bit EEPROMs instead reset the whole word address when only the high
+byte is written, so they return byte 0 every time too and are taken for
+8-bit devices. The FRU on an NVIDIA ConnectX-7 PCIe card
+(MCX75510AAS-NEAT) behaves like this: fru-device reads its multirecord
+area, which is past offset 256, from the wrong place, logs "Unexpected
+Multirecord field's Record Format Version 15" and drops the FRU.
+
+When the first check finds an 8-bit device, read the first 16 bytes
+sequentially from offset 0 and, if they start with a valid FRU common
+header, read bytes 8 to 15 again by offset. An 8-bit EEPROM returns the
+same bytes both ways; a 16-bit one does not. Like the existing check,
+this writes no data, and devices without a FRU header are unaffected.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/fru_device/fru_device.cpp | 42 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 42 insertions(+)
+
+diff --git a/src/fru_device/fru_device.cpp b/src/fru_device/fru_device.cpp
+index cdd5b3d6d..48b52def1 100644
+--- a/src/fru_device/fru_device.cpp
++++ b/src/fru_device/fru_device.cpp
+@@ -269,6 +269,48 @@ static std::optional<bool> isDevice16BitMode1(int file)
+             return true;
+         }
+     }
++
++    // Some 16-bit EEPROMs reset the whole word address when only its high
++    // byte is written, so the reads above all return byte 0 and the device
++    // looks like an 8-bit one. Tell them apart, still without writing any
++    // data: read the first 16 bytes sequentially from offset 0 and, if they
++    // start with a valid FRU common header, read bytes 8 to 15 again by
++    // offset. An 8-bit EEPROM returns the same bytes both ways, while a
++    // 16-bit one takes the offset as the high address byte and returns
++    // bytes from elsewhere in the device. Devices without a FRU header keep
++    // the result above.
++    constexpr int firstOffset = 8;
++    constexpr int numOffsets = 8;
++    if (i2c_smbus_write_byte(file, 0) < 0)
++    {
++        return std::nullopt;
++    }
++    std::array<uint8_t, I2C_SMBUS_BLOCK_MAX> sequential{};
++    for (int i = 0; i < firstOffset + numOffsets; i++)
++    {
++        int byte = i2c_smbus_read_byte(file);
++        if (byte < 0)
++        {
++            return std::nullopt;
++        }
++        sequential[i] = static_cast<uint8_t>(byte);
++    }
++    if (!validateHeader(sequential))
++    {
++        return false;
++    }
++    for (int offset = firstOffset; offset < firstOffset + numOffsets; offset++)
++    {
++        int byte = i2c_smbus_read_byte_data(file, offset);
++        if (byte < 0)
++        {
++            return std::nullopt;
++        }
++        if (byte != sequential[offset])
++        {
++            return true;
++        }
++    }
+     return false;
+ }
+ 
+-- 
+2.56.1
+
