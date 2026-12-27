@@ -1,0 +1,65 @@
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 11:05:53 -0700
+Subject: [PATCH] configurations: nvidia: Add the ConnectX-7 NDR 1P PCIe card
+
+Add a configuration for the NVIDIA ConnectX-7 NDR single-port PCIe card
+(MCX75510AAS-NEAT), probed by the product name in its FRU, so that the
+card is listed in the inventory with its part and serial numbers when it
+is fitted. It is based on the ConnectX-8 PCIe card configuration, without
+the MCTP endpoint, which needs MCTP over I2C on the BMC.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ configurations/meson.build                 |  1 +
+ configurations/nvidia/cx7_pcie_module.json | 26 ++++++++++++++++++++++
+ 2 files changed, 27 insertions(+)
+ create mode 100644 configurations/nvidia/cx7_pcie_module.json
+
+diff --git a/configurations/meson.build b/configurations/meson.build
+index f4e4a1683..044356d86 100644
+--- a/configurations/meson.build
++++ b/configurations/meson.build
+@@ -378,6 +378,7 @@ configs = [
+     'nvidia/bmc_p3809.json',
+     'nvidia/cable_cartridge.json',
+     'nvidia/cx7_mezzanine_module.json',
++    'nvidia/cx7_pcie_module.json',
+     'nvidia/cx8_mezzanine_module.json',
+     'nvidia/cx8_pcie_module.json',
+     'nvidia/cx9_mezzanine_module.json',
+diff --git a/configurations/nvidia/cx7_pcie_module.json b/configurations/nvidia/cx7_pcie_module.json
+new file mode 100644
+index 000000000..97b774277
+--- /dev/null
++++ b/configurations/nvidia/cx7_pcie_module.json
+@@ -0,0 +1,26 @@
++{
++    "Exposes": [],
++    "Name": "NVIDIA_ConnectX7_NIC_$bus",
++    "Probe": "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': 'ConnectX-7 NDR 1P NIC', 'BOARD_MANUFACTURER': '(Nvidia|NVIDIA)'})",
++    "Type": "Board",
++    "xyz.openbmc_project.Inventory.Decorator.Asset": {
++        "BuildDate": "$BOARD_MANUFACTURE_DATE",
++        "Manufacturer": "$BOARD_MANUFACTURER",
++        "Model": "$BOARD_PRODUCT_NAME",
++        "PartNumber": "$BOARD_PART_NUMBER",
++        "SerialNumber": "$BOARD_SERIAL_NUMBER"
++    },
++    "xyz.openbmc_project.Inventory.Decorator.AssetTag": {
++        "AssetTag": "$PRODUCT_ASSET_TAG"
++    },
++    "xyz.openbmc_project.Inventory.Decorator.Replaceable": {
++        "FieldReplaceable": true,
++        "HotPluggable": false
++    },
++    "xyz.openbmc_project.Inventory.Decorator.Revision": {
++        "Version": "$PRODUCT_VERSION"
++    },
++    "xyz.openbmc_project.Inventory.Item.Chassis": {
++        "Type": "xyz.openbmc_project.Inventory.Item.Chassis.ChassisType.Module"
++    }
++}
+-- 
+2.98.0
+

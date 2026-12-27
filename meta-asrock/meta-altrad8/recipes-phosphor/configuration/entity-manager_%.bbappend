@@ -10,4 +10,5 @@ SRC_URI += " \
             file://0004-configurations-altrad8-Rename-sensors-and-move-in-fan-control.patch \
             file://0005-configurations-altrad8-Add-temperature-sensors-for-S.patch \
             file://0006-fru-device-Detect-16-bit-EEPROMs-that-reset-the-word.patch \
+            file://0007-configurations-nvidia-Add-the-ConnectX-7-NDR-1P-PCIe.patch \
            "
