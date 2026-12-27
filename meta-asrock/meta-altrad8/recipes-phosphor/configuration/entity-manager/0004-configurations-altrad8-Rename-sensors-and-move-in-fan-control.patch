@@ -1,0 +1,437 @@
+configurations: altrad8: Rename sensors and move in the fan control
+
+Name the sensors with the kind of reading last, as Ampere's reference
+platforms do ("SOC Temp", "CORE VRD Pwr", "SOC VRD Curr"), rather than first,
+and name the PWM outputs after their fans ("FAN1 PWM").
+
+Replace the fan control placeholders with the settings that were in a
+phosphor-pid-control config.json: a 40% floor, below which some fans stall,
+100% failsafe, and stepwise curves for the SoC, DIMMs, VRDs, NIC and NVMe
+drives. The old "Temperatures" PID left out DIMM H1, and was never used,
+because the JSON file took precedence.
+
+Upstream-Status: Pending
+
+--- a/configurations/asrock/altrad8.json
++++ b/configurations/asrock/altrad8.json
+@@ -425,7 +425,7 @@
+             "Connector": {
+                 "Name": "FAN Connector 1",
+                 "Pwm": 0,
+-                "PwmName": "pwm1",
++                "PwmName": "FAN1 PWM",
+                 "Tachs": [
+                     0
+                 ]
+@@ -438,7 +438,7 @@
+             "Connector": {
+                 "Name": "FAN Connector 2",
+                 "Pwm": 1,
+-                "PwmName": "pwm2",
++                "PwmName": "FAN2 PWM",
+                 "Tachs": [
+                     1
+                 ]
+@@ -451,7 +451,7 @@
+             "Connector": {
+                 "Name": "FAN Connector 3",
+                 "Pwm": 2,
+-                "PwmName": "pwm3",
++                "PwmName": "FAN3 PWM",
+                 "Tachs": [
+                     2
+                 ]
+@@ -464,7 +464,7 @@
+             "Connector": {
+                 "Name": "FAN Connector 4",
+                 "Pwm": 3,
+-                "PwmName": "pwm4",
++                "PwmName": "FAN4 PWM",
+                 "Tachs": [
+                     3
+                 ]
+@@ -477,7 +477,7 @@
+             "Connector": {
+                 "Name": "FAN Connector 5",
+                 "Pwm": 4,
+-                "PwmName": "pwm5",
++                "PwmName": "FAN5 PWM",
+                 "Tachs": [
+                     4
+                 ]
+@@ -504,8 +504,8 @@
+                 "temp1",
+                 "temp2"
+             ],
+-            "Name": "TEMP TR1",
+-            "Name1": "TEMP_MB",
++            "Name": "TR1 Temp",
++            "Name1": "MB Temp",
+             "PollRate": 1,
+             "Thresholds": [
+                 {
+@@ -542,7 +542,7 @@
+         {
+             "Address": "0x6a",
+             "Bus": "57",
+-            "Name": "TEMP M2_1",
++            "Name": "M2_1 Temp",
+             "Thresholds": [
+                 {
+                     "Direction": "greater than",
+@@ -574,7 +574,7 @@
+         {
+             "Address": "0x6a",
+             "Bus": "50",
+-            "Name": "TEMP M2_2",
++            "Name": "M2_2 Temp",
+             "Thresholds": [
+                 {
+                     "Direction": "greater than",
+@@ -606,7 +606,7 @@
+         {
+             "Address": "0x6a",
+             "Bus": "55",
+-            "Name": "TEMP OCU2",
++            "Name": "OCU2 Temp",
+             "Thresholds": [
+                 {
+                     "Direction": "greater than",
+@@ -638,7 +638,7 @@
+         {
+             "Address": "0x6a",
+             "Bus": "56",
+-            "Name": "TEMP OCU1",
++            "Name": "OCU1 Temp",
+             "Thresholds": [
+                 {
+                     "Direction": "greater than",
+@@ -669,6 +669,7 @@
+         },
+         {
+             "Class": "fan",
++            "DCoefficient": 0,
+             "FFGainCoefficient": 1,
+             "FFOffCoefficient": 0,
+             "ICoefficient": 0,
+@@ -681,71 +682,207 @@
+                 "FAN4",
+                 "FAN5"
+             ],
+-            "Name": "System Fans",
++            "Name": "Fans",
+             "NegativeHysteresis": 0,
+             "OutLimitMax": 100,
+-            "OutLimitMin": 0,
++            "OutLimitMin": 40,
+             "Outputs": [
+-                "pwm1",
+-                "pwm2",
+-                "pwm3",
+-                "pwm4",
+-                "pwm5"
++                "FAN1 PWM",
++                "FAN2 PWM",
++                "FAN3 PWM",
++                "FAN4 PWM",
++                "FAN5 PWM"
+             ],
+             "PCoefficient": 0,
+             "PositiveHysteresis": 0,
+-            "SetPoint": 0,
++            "SetPoint": 30,
+             "SlewNeg": 0,
+             "SlewPos": 0,
+             "Type": "Pid",
+             "Zones": [
+                 "Zone 1"
++            ],
++            "samplePeriod": 1
++        },
++        {
++            "CycleIntervalTimeMS": 1000,
++            "FailSafePercent": 100,
++            "MinThermalOutput": 40,
++            "Name": "Zone 1",
++            "Type": "Pid.Zone",
++            "UpdateThermalsTimeMS": 1000
++        },
++        {
++            "Class": "Temp",
++            "Inputs": [
++                "SOC Temp"
++            ],
++            "Name": "SoC",
++            "NegativeHysteresis": 3,
++            "Output": [
++                40,
++                40,
++                50,
++                70,
++                85,
++                100
++            ],
++            "PositiveHysteresis": 0,
++            "Reading": [
++                0,
++                45,
++                55,
++                65,
++                72,
++                80
++            ],
++            "Type": "Stepwise",
++            "Zones": [
++                "Zone 1"
+             ]
+         },
+         {
+-            "Class": "temp",
+-            "FFGainCoefficient": 0,
+-            "FFOffCoefficient": 0,
+-            "ICoefficient": -0.2,
+-            "ILimitMax": 95,
+-            "ILimitMin": 5,
++            "Class": "Temp",
+             "Inputs": [
+-                "TEMP SOC",
+-                "TEMP DIMM A1",
+-                "TEMP DIMM B1",
+-                "TEMP DIMM C1",
+-                "TEMP DIMM D1",
+-                "TEMP DIMM E1",
+-                "TEMP DIMM F1",
+-                "TEMP DIMM G1",
+-                "TEMP X550",
+-                "TEMP DIMM VRD",
+-                "TEMP CORE VRD",
+-                "TEMP SOC VRD",
+-                "TEMP RCA VRD",
+-                "TEMP VR"
++                "DIMM A1 Temp",
++                "DIMM B1 Temp",
++                "DIMM C1 Temp",
++                "DIMM D1 Temp",
++                "DIMM E1 Temp",
++                "DIMM F1 Temp",
++                "DIMM G1 Temp",
++                "DIMM H1 Temp"
++            ],
++            "MissingIsAcceptable": [
++                "DIMM A1 Temp",
++                "DIMM B1 Temp",
++                "DIMM C1 Temp",
++                "DIMM D1 Temp",
++                "DIMM E1 Temp",
++                "DIMM F1 Temp",
++                "DIMM G1 Temp",
++                "DIMM H1 Temp"
++            ],
++            "Name": "DIMMs",
++            "NegativeHysteresis": 3,
++            "Output": [
++                40,
++                45,
++                55,
++                65,
++                75,
++                90,
++                100
+             ],
+-            "Name": "Temperatures",
+-            "NegativeHysteresis": 0,
+-            "OutLimitMax": 100,
+-            "OutLimitMin": 0,
+-            "Outputs": [],
+-            "PCoefficient": -10,
+             "PositiveHysteresis": 0,
+-            "SetPoint": 60,
+-            "SlewNeg": -0.2,
+-            "SlewPos": 0,
+-            "Type": "Pid",
++            "Reading": [
++                0,
++                45,
++                50,
++                55,
++                60,
++                65,
++                70
++            ],
++            "Type": "Stepwise",
++            "Zones": [
++                "Zone 1"
++            ]
++        },
++        {
++            "Class": "Temp",
++            "Inputs": [
++                "SOC VRD Temp",
++                "DIMM VRD Temp",
++                "CORE VRD Temp",
++                "RCA VRD Temp"
++            ],
++            "Name": "VRDs",
++            "NegativeHysteresis": 3,
++            "Output": [
++                40,
++                45,
++                60,
++                80,
++                100
++            ],
++            "PositiveHysteresis": 0,
++            "Reading": [
++                0,
++                55,
++                65,
++                75,
++                85
++            ],
++            "Type": "Stepwise",
+             "Zones": [
+                 "Zone 1"
++            ]
++        },
++        {
++            "Class": "Temp",
++            "Inputs": [
++                "X550 Temp"
+             ],
+-            "samplePeriod": 1
++            "Name": "NIC",
++            "NegativeHysteresis": 3,
++            "Output": [
++                40,
++                45,
++                65,
++                85,
++                100
++            ],
++            "PositiveHysteresis": 0,
++            "Reading": [
++                0,
++                55,
++                65,
++                75,
++                80
++            ],
++            "Type": "Stepwise",
++            "Zones": [
++                "Zone 1"
++            ]
+         },
+         {
+-            "FailSafePercent": 100,
+-            "MinThermalOutput": 10,
+-            "Name": "Zone 1",
+-            "Type": "Pid.Zone"
++            "Class": "Temp",
++            "Inputs": [
++                "M2_1 Temp",
++                "M2_2 Temp",
++                "OCU1 Temp",
++                "OCU2 Temp"
++            ],
++            "MissingIsAcceptable": [
++                "M2_1 Temp",
++                "M2_2 Temp",
++                "OCU1 Temp",
++                "OCU2 Temp"
++            ],
++            "Name": "NVMe",
++            "NegativeHysteresis": 3,
++            "Output": [
++                40,
++                40,
++                50,
++                65,
++                80,
++                100
++            ],
++            "PositiveHysteresis": 0,
++            "Reading": [
++                0,
++                45,
++                50,
++                55,
++                60,
++                65
++            ],
++            "Type": "Stepwise",
++            "Zones": [
++                "Zone 1"
++            ]
+         },
+         {
+             "Address": "0x4c",
+@@ -755,9 +892,9 @@
+                 "temp2",
+                 "temp3"
+             ],
+-            "Name": "TEMP CARD SIDE",
+-            "Name1": "TEMP X550",
+-            "Name2": "TEMP VR",
++            "Name": "CARD SIDE Temp",
++            "Name1": "X550 Temp",
++            "Name2": "VR Temp",
+             "PollRate": 1,
+             "Thresholds": [
+                 {
+@@ -986,33 +1123,33 @@
+             ],
+             "Type": "smpro_hwmon",
+             "iout1_Max": 400,
+-            "iout1_Name": "CURR CORE VRD",
++            "iout1_Name": "CORE VRD Curr",
+             "iout2_Max": 150,
+-            "iout2_Name": "CURR SOC VRD",
++            "iout2_Name": "SOC VRD Curr",
+             "iout3_Max": 150,
+-            "iout3_Name": "CURR DIMM VRD1",
++            "iout3_Name": "DIMM VRD1 Curr",
+             "iout4_Max": 150,
+-            "iout4_Name": "CURR DIMM VRD2",
++            "iout4_Name": "DIMM VRD2 Curr",
+             "iout5_Max": 100,
+-            "iout5_Name": "CURR RCA VRD",
+-            "power1_Name": "PWR CORE VRD",
+-            "power2_Name": "PWR SOC IO",
+-            "power3_Name": "PWR DIMM VRD1",
+-            "power4_Name": "PWR DIMM VRD2",
+-            "power5_Name": "PWR RCA VRD",
+-            "temp10_Name": "TEMP DIMM F1",
+-            "temp11_Name": "TEMP DIMM G1",
+-            "temp12_Name": "TEMP DIMM H1",
+-            "temp13_Name": "TEMP RCA VRD",
+-            "temp1_Name": "TEMP SOC",
+-            "temp2_Name": "TEMP SOC VRD",
+-            "temp3_Name": "TEMP DIMM VRD",
+-            "temp4_Name": "TEMP CORE VRD",
+-            "temp5_Name": "TEMP DIMM A1",
+-            "temp6_Name": "TEMP DIMM B1",
+-            "temp7_Name": "TEMP DIMM C1",
+-            "temp8_Name": "TEMP DIMM D1",
+-            "temp9_Name": "TEMP DIMM E1"
++            "iout5_Name": "RCA VRD Curr",
++            "power1_Name": "CORE VRD Pwr",
++            "power2_Name": "SOC IO Pwr",
++            "power3_Name": "DIMM VRD1 Pwr",
++            "power4_Name": "DIMM VRD2 Pwr",
++            "power5_Name": "RCA VRD Pwr",
++            "temp10_Name": "DIMM F1 Temp",
++            "temp11_Name": "DIMM G1 Temp",
++            "temp12_Name": "DIMM H1 Temp",
++            "temp13_Name": "RCA VRD Temp",
++            "temp1_Name": "SOC Temp",
++            "temp2_Name": "SOC VRD Temp",
++            "temp3_Name": "DIMM VRD Temp",
++            "temp4_Name": "CORE VRD Temp",
++            "temp5_Name": "DIMM A1 Temp",
++            "temp6_Name": "DIMM B1 Temp",
++            "temp7_Name": "DIMM C1 Temp",
++            "temp8_Name": "DIMM D1 Temp",
++            "temp9_Name": "DIMM E1 Temp"
+         }
+     ],
+     "Name": "ASRock ALTRAD8",
