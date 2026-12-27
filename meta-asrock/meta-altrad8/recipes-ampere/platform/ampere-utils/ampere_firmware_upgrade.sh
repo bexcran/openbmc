@@ -32,34 +32,8 @@ do_smpmpro_upgrade() {
 		fail "the BMC has no EEPROM programming tool (ampere_eeprom_prog)"
 	fi
 	echo "SECPRO mode: $SECPRO"
-	# Turn off the Host if it is currently ON
-	chassisstate=$(obmcutil chassisstate | awk -F. '{print $NF}')
-	echo "Current Chassis State: $chassisstate"
-	update_stage preparing 21 "Powering off the host"
-	if [ "$chassisstate" == 'On' ];
-	then
-		echo "Turning the Chassis off"
-		obmcutil chassisoff
-
-		# Wait 60s until Chassis is off
-		cnt=30
-		while [ "$cnt" -gt 0 ];
-		do
-			cnt=$((cnt - 1))
-			sleep 2
-			# Check if HOST was OFF
-			chassisstate_off=$(obmcutil chassisstate | awk -F. '{print $NF}')
-			if [ "$chassisstate_off" != 'On' ];
-			then
-				break
-			fi
-
-			if [ "$cnt" == "0" ];
-			then
-				fail "the host could not be powered off"
-			fi
-		done
-	fi
+	update_stage preparing 21 "Shutting the host down"
+	host_power_off
 
 	if [[ $SECPRO == 1 ]]; then
 		gpioset $(gpiofind host0-special-boot)=1
@@ -102,13 +76,7 @@ do_smpmpro_upgrade() {
 		gpioset $(gpiofind host0-special-boot)=0
 	fi
 
-	if [ "$chassisstate" == 'On' ];
-	then
-		echo "Waiting 20 seconds before turning on the host"
-		sleep 20
-		echo "Turn on the Host"
-		obmcutil chassison
-	fi
+	host_power_restore
 
 }
 

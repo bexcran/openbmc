@@ -12,6 +12,7 @@
 #
 # Usage: update_init <image file> <what is being updated>
 #        update_stage <stage> <percent> <description>
+#        host_power_off, host_power_restore
 #        fail <reason>
 #        update_done
 
@@ -84,6 +85,51 @@ update_finish() { # <exit status>
 	[ "$UPDATE_STAGE" = verifying ] && message=VerificationFailed
 	echo "Update failed: $reason" >&2
 	update_event "$message" "$UPDATE_IMAGE ($reason)" "$UPDATE_DEVICE" 3
+}
+
+chassis_state() {
+	obmcutil chassisstate | awk -F. '{print $NF}'
+}
+
+wait_for_chassis_off() { # <seconds>
+	local cnt=$(($1 / 2))
+	while [ "$cnt" -gt 0 ]; do
+		sleep 2
+		[ "$(chassis_state)" != On ] && return 0
+		cnt=$((cnt - 1))
+	done
+	return 1
+}
+
+# Power the host off for flashing: ask its OS to shut down, as the power
+# button does, and cut the power only if it has not shut down in 4 minutes.
+# Sets chassisstate to the state before, to power the host on again after.
+host_power_off() {
+	chassisstate=$(chassis_state)
+	echo "Current chassis state: $chassisstate"
+	[ "$chassisstate" = On ] || return 0
+
+	echo "Asking the host to shut down"
+	obmcutil poweroff
+	if wait_for_chassis_off 240; then
+		echo "The host shut down cleanly."
+		return 0
+	fi
+
+	echo "The host did not shut down in 4 minutes: cutting its power"
+	update_progress 22
+	obmcutil chassisoff
+	wait_for_chassis_off 60 || fail "the host could not be powered off"
+	echo "The host was powered off without shutting down."
+}
+
+# Power the host on again if it was on before host_power_off
+host_power_restore() {
+	[ "${chassisstate:-}" = On ] || return 0
+	echo "Waiting 20 seconds before turning on the host"
+	sleep 20
+	echo "Turning on the host"
+	obmcutil poweron
 }
 
 update_done() {

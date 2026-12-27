@@ -48,32 +48,6 @@ do_probe () {
 	fi
 }
 
-turn_host_off () {
-	# Turn off the Host if it is currently ON
-	chassisstate=$(obmcutil chassisstate | awk -F. '{print $NF}')
-	echo "Current chassis state: $chassisstate"
-	if [ "$chassisstate" == 'On' ]; then
-		echo "Turning the chassis off"
-		obmcutil chassisoff
-
-		# Wait 60s until Chassis is off
-		cnt=30
-		while [ "$cnt" -gt 0 ]; do
-			cnt=$((cnt - 1))
-			sleep 2
-			# Check if HOST was OFF
-			chassisstate_off=$(obmcutil chassisstate | awk -F. '{print $NF}')
-			if [ "$chassisstate_off" != 'On' ]; then
-				break
-			fi
-
-			if [ "$cnt" == "0" ]; then
-				fail "the host could not be powered off"
-			fi
-		done
-	fi
-}
-
 switch_spi_bus () {
 	if [ "$1" = "bmc" ]; then
 		# Switch the host SPI bus to BMC"
@@ -250,8 +224,8 @@ trap on_exit EXIT
 [ -f "${IMAGE}" ] || fail "the image file ${IMAGE} does not exist"
 [ -s "${IMAGE}" ] || fail "the image file is empty"
 
-update_stage preparing 21 "Powering off the host"
-turn_host_off
+update_stage preparing 21 "Shutting the host down"
+host_power_off
 
 update_stage preparing 23 "Connecting the host's SPI-NOR flash to the BMC"
 switch_spi_bus bmc
@@ -264,10 +238,4 @@ do_verify
 
 switch_spi_bus host
 update_done
-
-if [ "$chassisstate" == 'On' ]; then
-	echo "Waiting 20 seconds before turning on the host"
-	sleep 20
-	echo "Turning on the host"
-	obmcutil chassison
-fi
+host_power_restore
