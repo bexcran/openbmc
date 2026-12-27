@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 12:52:07 -0700
+Subject: [PATCH] mctpd: Only report requests that time out when verbose
+
+An endpoint that is not powered does not answer. If a client keeps trying
+to set it up, as the mctpreactor of OpenBMC does every 5 seconds for a
+PCIe card while the host is off, four messages are logged each time and
+fill the journal. The caller gets the error over D-Bus in any case.
+
+Log the attempts only in verbose mode, like the errors of sendto().
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/mctpd.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/mctpd.c b/src/mctpd.c
+index e74f118..1f6f967 100644
+--- a/src/mctpd.c
++++ b/src/mctpd.c
+@@ -1801,8 +1801,11 @@ static int endpoint_query_addr(struct ctx *ctx,
+ 			break;
+ 
+ 		if (rc == -ETIMEDOUT) {
+-			warnx("receive timed out from %s, attempt %d/%d",
+-			      ext_addr_tostr(req_addr), retry + 1, max_retries);
++			if (ctx->verbose) {
++				warnx("receive timed out from %s, attempt %d/%d",
++				      ext_addr_tostr(req_addr), retry + 1,
++				      max_retries);
++			}
+ 		} else {
+ 			warnx("receive error from %s",
+ 			      ext_addr_tostr(req_addr));

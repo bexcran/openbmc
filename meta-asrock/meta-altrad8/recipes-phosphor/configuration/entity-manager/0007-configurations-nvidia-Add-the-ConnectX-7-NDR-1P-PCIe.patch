@@ -5,15 +5,20 @@ Subject: [PATCH] configurations: nvidia: Add the ConnectX-7 NDR 1P PCIe card
 Add a configuration for the NVIDIA ConnectX-7 NDR single-port PCIe card
 (MCX75510AAS-NEAT), probed by the product name in its FRU, so that the
 card is listed in the inventory with its part and serial numbers when it
-is fitted. It is based on the ConnectX-8 PCIe card configuration, without
-the MCTP endpoint, which needs MCTP over I2C on the BMC.
+is fitted. Like the ConnectX-8 PCIe card configuration that it is based
+on, it describes the MCTP endpoint of the card, whose temperature sensors
+can be read with PLDM.
+
+pldmd creates an inventory object named after the MCTP endpoint. Give the
+endpoint the name of the board, so that both are the same object and the
+card is not listed as two chassis.
 
 Upstream-Status: Pending
 Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
 ---
  configurations/meson.build                 |  1 +
- configurations/nvidia/cx7_pcie_module.json | 26 ++++++++++++++++++++++
- 2 files changed, 27 insertions(+)
+ configurations/nvidia/cx7_pcie_module.json | 33 ++++++++++++++++++++++
+ 2 files changed, 34 insertions(+)
  create mode 100644 configurations/nvidia/cx7_pcie_module.json
 
 diff --git a/configurations/meson.build b/configurations/meson.build
@@ -33,9 +38,16 @@ new file mode 100644
 index 000000000..97b774277
 --- /dev/null
 +++ b/configurations/nvidia/cx7_pcie_module.json
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,33 @@
 +{
-+    "Exposes": [],
++    "Exposes": [
++        {
++            "Address": "0x32",
++            "Bus": "$bus",
++            "Name": "NVIDIA_ConnectX7_NIC_$bus",
++            "Type": "MCTPI2CTarget"
++        }
++    ],
 +    "Name": "NVIDIA_ConnectX7_NIC_$bus",
 +    "Probe": "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': 'ConnectX-7 NDR 1P NIC', 'BOARD_MANUFACTURER': '(Nvidia|NVIDIA)'})",
 +    "Type": "Board",

@@ -1,0 +1,16 @@
+[Unit]
+Description=MCTP address of the BMC on %i
+ConditionPathExists=/sys/class/net/%i
+Before=mctp-local.target mctpd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# 68 bytes is the MCTP baseline: a 64-byte payload and the header
+ExecStart=/usr/bin/mctp link set %i mtu 68 up
+ExecStart=/usr/bin/mctp addr add 8 dev %i
+ExecStop=/usr/bin/mctp addr del 8 dev %i
+ExecStop=/usr/bin/mctp link set %i down
+
+[Install]
+WantedBy=mctp-local.target

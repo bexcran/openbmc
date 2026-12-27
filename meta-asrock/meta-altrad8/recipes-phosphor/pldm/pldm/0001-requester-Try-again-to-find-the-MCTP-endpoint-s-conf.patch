@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 12:52:07 -0700
+Subject: [PATCH] requester: Try again to find the MCTP endpoint's
+ configuration
+
+A terminus and its sensors are named after the entity-manager
+configuration of the MCTP endpoint, which is looked up once, when the
+endpoint appears. On a slow BMC, entity-manager can take longer than the
+D-Bus timeout to answer while the BMC boots. The association with the
+configuration is also published after the endpoint, so that the lookup
+may come too early. The terminus is then called "Terminus_1", and its
+sensors have a different name than after the next power cycle of the
+endpoint:
+
+  Failed to get properties from 'xyz.openbmc_project.EntityManager' at
+  '/xyz/openbmc_project/inventory/system/board/NVIDIA_ConnectX7_NIC_54/
+  CX7_54' [...]: org.freedesktop.DBus.Error.Timeout: Timeout occurred.
+
+Try up to 6 times, a second apart.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ requester/mctp_endpoint_discovery.cpp | 33 +++++++++++++++++++++++----
+ requester/mctp_endpoint_discovery.hpp | 12 +++++++++-
+ 2 files changed, 39 insertions(+), 6 deletions(-)
+
+diff --git a/requester/mctp_endpoint_discovery.cpp b/requester/mctp_endpoint_discovery.cpp
+index 11d6e4d..8ca0fdb 100644
+--- a/requester/mctp_endpoint_discovery.cpp
++++ b/requester/mctp_endpoint_discovery.cpp
+@@ -8,8 +8,10 @@
+ #include <phosphor-logging/lg2.hpp>
+ 
+ #include <algorithm>
++#include <chrono>
+ #include <map>
+ #include <string>
++#include <thread>
+ #include <vector>
+ 
+ using namespace sdbusplus::match_rules;
+@@ -460,6 +462,26 @@ std::string MctpDiscovery::constructMctpReactorObjectPath(
+ 
+ void MctpDiscovery::searchConfigurationFor(
+     const pldm::utils::DBusHandler& handler, MctpInfo& mctpInfo)
++{
++    // The terminus and its sensors are named after the configuration. While
++    // the BMC boots, the services asked can be too busy to answer in time, and
++    // the association with the configuration is published after the endpoint.
++    constexpr auto attempts = 6;
++    for (auto attempt = 1; attempt <= attempts; ++attempt)
++    {
++        if (findConfigurationFor(handler, mctpInfo))
++        {
++            return;
++        }
++        if (attempt < attempts)
++        {
++            std::this_thread::sleep_for(std::chrono::seconds(1));
++        }
++    }
++}
++
++bool MctpDiscovery::findConfigurationFor(
++    const pldm::utils::DBusHandler& handler, MctpInfo& mctpInfo)
+ {
+     const auto mctpReactorObjectPath = constructMctpReactorObjectPath(mctpInfo);
+     std::string associatedObjPath;
+@@ -480,14 +502,14 @@ void MctpDiscovery::searchConfigurationFor(
+     {
+         error("Failed to get associated subtree for path '{PATH}': {ERROR}",
+               "PATH", mctpReactorObjectPath, "ERROR", e);
+-        return;
++        return false;
+     }
+ 
+     if (response.empty())
+     {
+         warning("No associated subtree found for path {PATH}", "PATH",
+                 mctpReactorObjectPath);
+-        return;
++        return false;
+     }
+     // Assume the first entry is the one we want
+     auto subTree = response.begin();
+@@ -497,7 +519,7 @@ void MctpDiscovery::searchConfigurationFor(
+     {
+         warning("No associated service found for path {PATH}", "PATH",
+                 mctpReactorObjectPath);
+-        return;
++        return false;
+     }
+     // Assume the first entry is the one we want
+     auto entry = associatedServiceProp.begin();
+@@ -512,7 +534,7 @@ void MctpDiscovery::searchConfigurationFor(
+     {
+         error("No associated interface found for path {PATH}", "PATH",
+               mctpReactorObjectPath);
+-        return;
++        return false;
+     }
+     associatedInterface = *associatedInterfaceItr;
+ 
+@@ -531,7 +553,7 @@ void MctpDiscovery::searchConfigurationFor(
+               "for interface '{INTERFACE}': {ERROR}",
+               "SERVICE", associatedService, "PATH", associatedObjPath,
+               "INTERFACE", associatedInterface, "ERROR", e);
+-        return;
++        return false;
+     }
+ 
+     if (!name.empty())
+@@ -539,6 +561,7 @@ void MctpDiscovery::searchConfigurationFor(
+         std::get<std::optional<std::string>>(mctpInfo) = name;
+     }
+     configurations.emplace(associatedObjPath, mctpInfo);
++    return true;
+ }
+ 
+ void MctpDiscovery::removeConfigs(const MctpInfos& removedInfos)
+diff --git a/requester/mctp_endpoint_discovery.hpp b/requester/mctp_endpoint_discovery.hpp
+index a37d6f7..bb21be3 100644
+--- a/requester/mctp_endpoint_discovery.hpp
++++ b/requester/mctp_endpoint_discovery.hpp
+@@ -225,13 +225,23 @@ class MctpDiscovery
+      */
+     std::string constructMctpReactorObjectPath(const MctpInfo& mctpInfo);
+ 
+-    /** @brief Search for associated configuration for the MctpInfo.
++    /** @brief Search for associated configuration for the MctpInfo, and try
++     *         again for a while if it is not found.
+      *
+      *  @param[in] mctpInfo - information of discovered MCTP endpoint
+      */
+     void searchConfigurationFor(const pldm::utils::DBusHandler& handler,
+                                 MctpInfo& mctpInfo);
+ 
++    /** @brief Search once for associated configuration for the MctpInfo.
++     *
++     *  @param[in] mctpInfo - information of discovered MCTP endpoint
++     *
++     *  @return true if the configuration was found
++     */
++    bool findConfigurationFor(const pldm::utils::DBusHandler& handler,
++                              MctpInfo& mctpInfo);
++
+     /** @brief Remove configuration associated with the removed MCTP endpoint.
+      *
+      *  @param[in] removedInfos - the removed MCTP endpoints
