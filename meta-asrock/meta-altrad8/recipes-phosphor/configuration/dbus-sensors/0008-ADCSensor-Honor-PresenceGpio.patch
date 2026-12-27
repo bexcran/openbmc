@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 13:50:49 -0700
+Subject: [PATCH] ADCSensor: Honor PresenceGpio
+
+A supply may be off while the host is on. On the ASRock Rack ALTRAD8UD the
+core supply of the CPU is off for about 7 seconds while the CPU is held in
+reset, so that each reboot of the host raised a false alarm:
+
+  P0V75_PCP_CPU critical low threshold assert. Reading=0.003000
+  Threshold=0.637500.
+
+The entity-manager configuration of the board already names the signal
+that tells when the supply is expected to be on, as PresenceGpio, but
+adcsensor ignored it.
+
+Treat the sensor as not available, and do not raise alarms, while that
+signal is deasserted. A drop of the supply while the signal is asserted
+is still reported. The line is only requested while it is read, since
+other programs read it as well.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/adc/ADCSensor.cpp     | 17 ++++++++++--
+ src/adc/ADCSensor.hpp     | 54 ++++++++++++++++++++++++++++++++++++++-
+ src/adc/ADCSensorMain.cpp | 26 ++++++++++++++++++-
+ src/sensor.hpp            |  2 +-
+ 4 files changed, 94 insertions(+), 5 deletions(-)
+
+diff --git a/src/adc/ADCSensor.cpp b/src/adc/ADCSensor.cpp
+index ce3415c98..192bef839 100644
+--- a/src/adc/ADCSensor.cpp
++++ b/src/adc/ADCSensor.cpp
+@@ -57,14 +57,16 @@ ADCSensor::ADCSensor(
+     std::vector<thresholds::Threshold>&& thresholdsIn, const double scaleFactor,
+     const float pollRate, PowerState readState,
+     const std::string& sensorConfiguration,
+-    std::optional<BridgeGpio>&& bridgeGpio) :
++    std::optional<BridgeGpio>&& bridgeGpio,
++    std::optional<AdcPresenceGpio>&& presenceGpio) :
+     Sensor(escapeName(sensorName), std::move(thresholdsIn), sensorConfiguration,
+            "ADC", false, false, maxVoltageReading / scaleFactor,
+            minVoltageReading / scaleFactor, conn, readState),
+     objServer(objectServer), inputDev(io), waitTimer(io), path(path),
+     scaleFactor(scaleFactor),
+     sensorPollMs(static_cast<unsigned int>(pollRate * 1000)),
+-    bridgeGpio(std::move(bridgeGpio)), thresholdTimer(io)
++    bridgeGpio(std::move(bridgeGpio)), presenceGpio(std::move(presenceGpio)),
++    thresholdTimer(io)
+ {
+     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+     int fd = open(path.c_str(), O_RDONLY);
+@@ -104,8 +106,19 @@ ADCSensor::~ADCSensor()
+     objServer.remove_interface(association);
+ }
+ 
++bool ADCSensor::readingStateGood() const
++{
++    return Sensor::readingStateGood() &&
++           (!presenceGpio.has_value() || presenceGpio->isPresent());
++}
++
+ void ADCSensor::setupRead()
+ {
++    if (presenceGpio.has_value())
++    {
++        presenceGpio->update();
++    }
++
+     if (!readingStateGood())
+     {
+         markAvailable(false);
+diff --git a/src/adc/ADCSensor.hpp b/src/adc/ADCSensor.hpp
+index 618c43f22..2f0b2bf90 100644
+--- a/src/adc/ADCSensor.hpp
++++ b/src/adc/ADCSensor.hpp
+@@ -13,6 +13,7 @@
+ #include <sdbusplus/asio/connection.hpp>
+ #include <sdbusplus/asio/object_server.hpp>
+ 
++#include <bitset>
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -69,6 +70,54 @@ class BridgeGpio
+     gpiod::line line;
+ };
+ 
++// A signal that tells whether the measured supply is expected to be on
++class AdcPresenceGpio
++{
++  public:
++    AdcPresenceGpio(const std::string& gpioName, bool gpioActiveLow) :
++        name(gpioName), activeLow(gpioActiveLow)
++    {
++        if (!gpiod::find_line(name))
++        {
++            lg2::error("Error finding gpio: '{NAME}'", "NAME", name);
++        }
++    }
++
++    // The line is only requested while it is read, so that others can read it
++    // too. If it can not be read, the last known state is kept.
++    void update()
++    {
++        gpiod::line line = gpiod::find_line(name);
++        if (!line)
++        {
++            return;
++        }
++        try
++        {
++            line.request({"adcsensor", gpiod::line_request::DIRECTION_INPUT,
++                          activeLow ? gpiod::line_request::FLAG_ACTIVE_LOW
++                                    : std::bitset<32>(0)});
++            present = line.get_value() != 0;
++            line.release();
++        }
++        catch (const std::system_error& exc)
++        {
++            lg2::debug("Error reading gpio '{NAME}': '{EC}'", "NAME", name,
++                       "EC", exc);
++        }
++    }
++
++    bool isPresent() const
++    {
++        return present;
++    }
++
++  private:
++    std::string name;
++    bool activeLow;
++    bool present = true;
++};
++
+ class ADCSensor : public Sensor, public std::enable_shared_from_this<ADCSensor>
+ {
+   public:
+@@ -79,9 +128,11 @@ class ADCSensor : public Sensor, public std::enable_shared_from_this<ADCSensor>
+               std::vector<thresholds::Threshold>&& thresholds,
+               double scaleFactor, float pollRate, PowerState readState,
+               const std::string& sensorConfiguration,
+-              std::optional<BridgeGpio>&& bridgeGpio);
++              std::optional<BridgeGpio>&& bridgeGpio,
++              std::optional<AdcPresenceGpio>&& presenceGpio);
+     ~ADCSensor() override;
+     void setupRead();
++    bool readingStateGood() const override;
+ 
+   private:
+     sdbusplus::asio::object_server& objServer;
+@@ -92,6 +143,7 @@ class ADCSensor : public Sensor, public std::enable_shared_from_this<ADCSensor>
+     double scaleFactor;
+     unsigned int sensorPollMs;
+     std::optional<BridgeGpio> bridgeGpio;
++    std::optional<AdcPresenceGpio> presenceGpio;
+     thresholds::ThresholdTimer thresholdTimer;
+     void handleResponse(const boost::system::error_code& err);
+     void checkThresholds() override;
+diff --git a/src/adc/ADCSensorMain.cpp b/src/adc/ADCSensorMain.cpp
+index 74c279869..39c8c13fa 100644
+--- a/src/adc/ADCSensorMain.cpp
++++ b/src/adc/ADCSensorMain.cpp
+@@ -302,10 +302,34 @@ void createSensors(
+                     }
+                 }
+ 
++                std::optional<AdcPresenceGpio> presenceGpio;
++                for (const auto& [key, cfgMap] : *sensorData)
++                {
++                    if (!key.contains("PresenceGpio"))
++                    {
++                        continue;
++                    }
++                    auto findPin = cfgMap.find("PinName");
++                    if (findPin == cfgMap.end())
++                    {
++                        continue;
++                    }
++                    auto findPolarity = cfgMap.find("Polarity");
++                    bool activeLow =
++                        findPolarity != cfgMap.end() &&
++                        std::visit(VariantToStringVisitor(),
++                                   findPolarity->second) == "Low";
++                    presenceGpio.emplace(
++                        std::visit(VariantToStringVisitor(), findPin->second),
++                        activeLow);
++                    break;
++                }
++
+                 sensor = std::make_shared<ADCSensor>(
+                     path.string(), objectServer, dbusConnection, io, sensorName,
+                     std::move(sensorThresholds), scaleFactor, pollRate,
+-                    readState, *interfacePath, std::move(bridgeGpio));
++                    readState, *interfacePath, std::move(bridgeGpio),
++                    std::move(presenceGpio));
+                 sensor->setupRead();
+             }
+         });
+diff --git a/src/sensor.hpp b/src/sensor.hpp
+index 2bc03c605..6757082a5 100644
+--- a/src/sensor.hpp
++++ b/src/sensor.hpp
+@@ -439,7 +439,7 @@ struct Sensor
+         return "";
+     }
+ 
+-    bool readingStateGood() const
++    virtual bool readingStateGood() const
+     {
+         return ::readingStateGood(readState);
+     }
