@@ -4,8 +4,8 @@ RDEPENDS:${PN}-extras:append = " \
                                 phosphor-misc-usb-ctrl \
                                 phosphor-gpio-monitor-monitor \
                                 phosphor-gpio-monitor-presence \
-                                phosphor-hostlogger \
                                 phosphor-sel-logger \
+                                obmc-console \
                                 phosphor-logging \
                                 phosphor-post-code-manager \
                                 phosphor-host-postd \
