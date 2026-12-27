@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 12:55:40 -0700
+Subject: [PATCH] mctp i2c: Do not warn when no endpoint acknowledges its
+ address
+
+User space may keep trying to set up an endpoint that has no power, for
+example a PCIe card while the host is off. Each attempt then logs a
+warning, a few times per second, which is not often enough to be rate
+limited:
+
+  i2c i2c-54: __i2c_transfer failed -6
+
+Make it a debug message. The failure is still counted as a tx error of
+the interface.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ drivers/net/mctp/mctp-i2c.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/mctp/mctp-i2c.c b/drivers/net/mctp/mctp-i2c.c
+index bea855577c12..49e70a58cb37 100644
+--- a/drivers/net/mctp/mctp-i2c.c
++++ b/drivers/net/mctp/mctp-i2c.c
+@@ -572,8 +572,16 @@ static void mctp_i2c_xmit(struct mctp_i2c_dev *midev, struct sk_buff *skb)
+ 	}
+ 
+ 	if (rc < 0) {
+-		dev_warn_ratelimited(&midev->adapter->dev,
+-				     "__i2c_transfer failed %d\n", rc);
++		/* An endpoint that is absent or not powered is not an error of
++		 * the bus, and may be tried again and again.
++		 */
++		if (rc == -ENXIO)
++			dev_dbg(&midev->adapter->dev,
++				"no response from address 0x%02x\n",
++				msg.addr);
++		else
++			dev_warn_ratelimited(&midev->adapter->dev,
++					     "__i2c_transfer failed %d\n", rc);
+ 		stats->tx_errors++;
+ 	} else {
+ 		stats->tx_bytes += skb->len;

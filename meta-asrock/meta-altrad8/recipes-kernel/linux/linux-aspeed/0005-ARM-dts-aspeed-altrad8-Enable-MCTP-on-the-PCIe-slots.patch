@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 11:41:04 -0700
+Subject: [PATCH 5/5] ARM: dts: aspeed: altrad8: Enable MCTP on the PCIe slots
+
+The SMBus pins of the four PCIe slots are connected to channels 1 to 4 of
+the first mux on I2C bus 1. Give the BMC an MCTP address on that bus and
+enable MCTP on those channels, so that it can talk to the MCTP endpoints
+of cards such as network adapters. Endpoints respond by mastering the bus,
+so mark it as multi-master.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts b/arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts
+index d4028312bdf2..5b1f612fe174 100644
+--- a/arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts
++++ b/arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts
+@@ -231,6 +231,12 @@ ipmb@10 {
+ 
+ &i2c1 {
+ 	status = "okay";
++	multi-master;
++
++	mctp@10 {
++		compatible = "mctp-i2c-controller";
++		reg = <(0x10 | I2C_OWN_SLAVE_ADDRESS)>;
++	};
+ 
+ 	i2c-mux1@73 {
+ 		compatible = "nxp,pca9548";
+@@ -249,24 +255,28 @@ pcie4: i2c@1 {
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
+ 			reg = <1>;
++			mctp-controller;
+ 		};
+ 
+ 		pcie5: i2c@2 {
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
+ 			reg = <2>;
++			mctp-controller;
+ 		};
+ 
+ 		pcie6: i2c@3 {
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
+ 			reg = <3>;
++			mctp-controller;
+ 		};
+ 
+ 		pcie7: i2c@4 {
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
+ 			reg = <4>;
++			mctp-controller;
+ 		};
+ 
+ 		nvme3: i2c@5 {

@@ -1,0 +1,232 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 11:41:03 -0700
+Subject: [PATCH 4/5] mctp i2c: Keep muxes connected while waiting for a
+ response
+
+An MCTP endpoint responds to a request by mastering the I2C bus and
+writing to the address of the requester. mctp-i2c therefore keeps the bus
+segment locked from the request until the flow is released.
+
+If the endpoint is behind a mux that disconnects its channels when idle
+(i2c-mux-idle-disconnect), the channel is disconnected as soon as the
+request has been sent, and the response never reaches the host. Leaving
+the last channel connected instead is not always possible: devices on it
+then also answer on the parent bus and on the channels of other muxes
+there, where they may clash with devices that use the same address.
+
+Add i2c_mux_hold() and i2c_mux_release(), which keep the muxes above an
+adapter on the selected channel between transfers, and use them for as
+long as mctp-i2c has the bus locked.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ drivers/i2c/i2c-mux.c       | 68 ++++++++++++++++++++++++++++++++-----
+ drivers/net/mctp/mctp-i2c.c | 23 ++++++++++---
+ include/linux/i2c-mux.h     |  9 +++++
+ 3 files changed, 88 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/i2c/i2c-mux.c b/drivers/i2c/i2c-mux.c
+index 0b97cfed1e3e..12e46f48b5c4 100644
+--- a/drivers/i2c/i2c-mux.c
++++ b/drivers/i2c/i2c-mux.c
+@@ -36,6 +36,13 @@ struct i2c_mux_priv {
+ 	u32 chan_id;
+ };
+ 
++/* Put the mux in its idle state after a transfer, unless it is on hold */
++static void i2c_mux_idle(struct i2c_mux_core *muxc, u32 chan_id)
++{
++	if (muxc->deselect && !muxc->hold)
++		muxc->deselect(muxc, chan_id);
++}
++
+ static int __i2c_mux_master_xfer(struct i2c_adapter *adap,
+ 				 struct i2c_msg msgs[], int num)
+ {
+@@ -49,8 +56,7 @@ static int __i2c_mux_master_xfer(struct i2c_adapter *adap,
+ 	ret = muxc->select(muxc, priv->chan_id);
+ 	if (ret >= 0)
+ 		ret = __i2c_transfer(parent, msgs, num);
+-	if (muxc->deselect)
+-		muxc->deselect(muxc, priv->chan_id);
++	i2c_mux_idle(muxc, priv->chan_id);
+ 
+ 	return ret;
+ }
+@@ -68,8 +74,7 @@ static int i2c_mux_master_xfer(struct i2c_adapter *adap,
+ 	ret = muxc->select(muxc, priv->chan_id);
+ 	if (ret >= 0)
+ 		ret = i2c_transfer(parent, msgs, num);
+-	if (muxc->deselect)
+-		muxc->deselect(muxc, priv->chan_id);
++	i2c_mux_idle(muxc, priv->chan_id);
+ 
+ 	return ret;
+ }
+@@ -90,8 +95,7 @@ static int __i2c_mux_smbus_xfer(struct i2c_adapter *adap,
+ 	if (ret >= 0)
+ 		ret = __i2c_smbus_xfer(parent, addr, flags,
+ 				       read_write, command, size, data);
+-	if (muxc->deselect)
+-		muxc->deselect(muxc, priv->chan_id);
++	i2c_mux_idle(muxc, priv->chan_id);
+ 
+ 	return ret;
+ }
+@@ -112,8 +116,7 @@ static int i2c_mux_smbus_xfer(struct i2c_adapter *adap,
+ 	if (ret >= 0)
+ 		ret = i2c_smbus_xfer(parent, addr, flags,
+ 				     read_write, command, size, data);
+-	if (muxc->deselect)
+-		muxc->deselect(muxc, priv->chan_id);
++	i2c_mux_idle(muxc, priv->chan_id);
+ 
+ 	return ret;
+ }
+@@ -312,6 +315,55 @@ static const struct i2c_mux_root_operations i2c_mux_root_ops = {
+ 	.unlock_deselect = i2c_mux_unlock_deselect,
+ };
+ 
++/**
++ * i2c_mux_hold - keep an adapter connected between transfers
++ * @adap: the adapter, which need not be a mux channel
++ *
++ * A mux may disconnect its channels when it is idle, which it otherwise is
++ * as soon as a transfer ends. A device that answers a request by mastering
++ * the bus itself, as MCTP endpoints do, can then no longer reach the host.
++ * After this call the muxes between @adap and the root adapter stay on the
++ * channel that the next transfer selects, until i2c_mux_release().
++ *
++ * The caller must hold the bus with i2c_lock_bus(@adap, I2C_LOCK_SEGMENT)
++ * from before this call until after i2c_mux_release(), and must only use
++ * @adap in between. That lock does not cover the muxes above a mux-locked
++ * one, so those are not held.
++ */
++void i2c_mux_hold(struct i2c_adapter *adap)
++{
++	while (adap->mux_root_ops == &i2c_mux_root_ops) {
++		struct i2c_mux_priv *priv = adap->algo_data;
++		struct i2c_mux_core *muxc = priv->muxc;
++
++		muxc->hold = 1;
++		if (muxc->mux_locked)
++			break;
++		adap = muxc->parent;
++	}
++}
++EXPORT_SYMBOL_GPL(i2c_mux_hold);
++
++/**
++ * i2c_mux_release - let the muxes above an adapter go idle again
++ * @adap: the adapter that was passed to i2c_mux_hold()
++ */
++void i2c_mux_release(struct i2c_adapter *adap)
++{
++	/* Start at @adap: a mux is reached through the channels above it */
++	while (adap->mux_root_ops == &i2c_mux_root_ops) {
++		struct i2c_mux_priv *priv = adap->algo_data;
++		struct i2c_mux_core *muxc = priv->muxc;
++
++		muxc->hold = 0;
++		i2c_mux_idle(muxc, priv->chan_id);
++		if (muxc->mux_locked)
++			break;
++		adap = muxc->parent;
++	}
++}
++EXPORT_SYMBOL_GPL(i2c_mux_release);
++
+ int i2c_mux_add_adapter(struct i2c_mux_core *muxc,
+ 			u32 force_nr, u32 chan_id)
+ {
+diff --git a/drivers/net/mctp/mctp-i2c.c b/drivers/net/mctp/mctp-i2c.c
+index 115494f15e87..bea855577c12 100644
+--- a/drivers/net/mctp/mctp-i2c.c
++++ b/drivers/net/mctp/mctp-i2c.c
+@@ -403,6 +403,21 @@ mctp_i2c_get_tx_flow_state(struct mctp_i2c_dev *midev, struct sk_buff *skb)
+ 	return state;
+ }
+ 
++/* Endpoints respond by mastering the bus themselves, so while we have the bus
++ * locked for a flow, muxes that disconnect when idle must stay on our channel.
++ */
++static void mctp_i2c_lock_bus(struct mctp_i2c_dev *midev)
++{
++	i2c_lock_bus(midev->adapter, I2C_LOCK_SEGMENT);
++	i2c_mux_hold(midev->adapter);
++}
++
++static void mctp_i2c_unlock_bus(struct mctp_i2c_dev *midev)
++{
++	i2c_mux_release(midev->adapter);
++	i2c_unlock_bus(midev->adapter, I2C_LOCK_SEGMENT);
++}
++
+ /* We're not contending with ourselves here; we only need to exclude other
+  * i2c clients from using the bus. refcounts are simply to prevent
+  * recursive locking.
+@@ -418,7 +433,7 @@ static void mctp_i2c_lock_nest(struct mctp_i2c_dev *midev)
+ 	spin_unlock_irqrestore(&midev->lock, flags);
+ 
+ 	if (lock)
+-		i2c_lock_bus(midev->adapter, I2C_LOCK_SEGMENT);
++		mctp_i2c_lock_bus(midev);
+ }
+ 
+ static void mctp_i2c_unlock_nest(struct mctp_i2c_dev *midev)
+@@ -433,7 +448,7 @@ static void mctp_i2c_unlock_nest(struct mctp_i2c_dev *midev)
+ 	spin_unlock_irqrestore(&midev->lock, flags);
+ 
+ 	if (unlock)
+-		i2c_unlock_bus(midev->adapter, I2C_LOCK_SEGMENT);
++		mctp_i2c_unlock_bus(midev);
+ }
+ 
+ /* Unlocks the bus if was previously locked, used for cleanup */
+@@ -448,7 +463,7 @@ static void mctp_i2c_unlock_reset(struct mctp_i2c_dev *midev)
+ 	spin_unlock_irqrestore(&midev->lock, flags);
+ 
+ 	if (unlock)
+-		i2c_unlock_bus(midev->adapter, I2C_LOCK_SEGMENT);
++		mctp_i2c_unlock_bus(midev);
+ }
+ 
+ static void mctp_i2c_invalidate_tx_flow(struct mctp_i2c_dev *midev,
+@@ -583,7 +598,7 @@ static void mctp_i2c_flow_release(struct mctp_i2c_dev *midev)
+ 	spin_unlock_irqrestore(&midev->lock, flags);
+ 
+ 	if (unlock)
+-		i2c_unlock_bus(midev->adapter, I2C_LOCK_SEGMENT);
++		mctp_i2c_unlock_bus(midev);
+ }
+ 
+ static int mctp_i2c_header_create(struct sk_buff *skb, struct net_device *dev,
+diff --git a/include/linux/i2c-mux.h b/include/linux/i2c-mux.h
+index 1784ac7afb11..59a684108f08 100644
+--- a/include/linux/i2c-mux.h
++++ b/include/linux/i2c-mux.h
+@@ -21,6 +21,7 @@ struct i2c_mux_core {
+ 	unsigned int mux_locked:1;
+ 	unsigned int arbitrator:1;
+ 	unsigned int gate:1;
++	unsigned int hold:1;	/* protected by the segment lock */
+ 
+ 	void *priv;
+ 
+@@ -60,6 +61,14 @@ int i2c_mux_add_adapter(struct i2c_mux_core *muxc,
+ 
+ void i2c_mux_del_adapters(struct i2c_mux_core *muxc);
+ 
++#if IS_ENABLED(CONFIG_I2C_MUX)
++void i2c_mux_hold(struct i2c_adapter *adap);
++void i2c_mux_release(struct i2c_adapter *adap);
++#else
++static inline void i2c_mux_hold(struct i2c_adapter *adap) {}
++static inline void i2c_mux_release(struct i2c_adapter *adap) {}
++#endif
++
+ #endif /* __KERNEL__ */
+ 
+ #endif /* _LINUX_I2C_MUX_H */
