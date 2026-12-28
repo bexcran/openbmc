@@ -12,7 +12,7 @@ POWER_GOOD_FILE="/run/openbmc/ps-pwr-ok"
 # Usage of this utility
 usage() {
 	echo "Usage:"
-	echo "  ampere_power_util.sh [status|shutdown_ack|force_reset|soft_off|host_reboot_wa]"
+	echo "  ampere_power_util.sh [status|shutdown_ack|force_reset|soft_off|soft_reset|host_reboot_wa]"
 }
 
 set_gpio() {
@@ -86,14 +86,11 @@ reset_ack() {
 	return 1
 }
 
-soft_off() {
-	# Nothing would answer, and the power could come on during the wait
-	if [ "$(power_status)" = "off" ]; then
-		echo "Host power is already off."
-		return 0
-	fi
+# Ask the host to shut down and wait until it has done so, or until its power is
+# off. The caller then turns the power off or resets the host.
+request_shutdown() {
+	local start="${SECONDS}" result=1
 
-	# Trigger host shutdown request
 	rm -f "${HOST_SHUTDOWN_ACK_FILE}"
 	touch "${HOST_SHUTDOWN_IN_PROGRESS_FILE}"
 	set_gpio host0-shd-req-n 0
@@ -101,36 +98,73 @@ soft_off() {
 	set_gpio host0-shd-req-n 1
 
 	echo "Sent shutdown request to host. Waiting for shutdown ACK signal."
-	cnt="${HOST_SHUTDOWN_TIMEOUT_SECONDS}"
-	while [ $cnt -gt 0 ];
-	do
-		# Wait for shutdown ACK. shutdown_ack() will create the host@0-softpoweroff-shutdown-ack file
+	while [ $((SECONDS - start)) -lt "${HOST_SHUTDOWN_TIMEOUT_SECONDS}" ]; do
+		# shutdown_ack() creates this file
 		if [ -f "${HOST_SHUTDOWN_ACK_FILE}" ]; then
-			# Host has completed shutting down
+			echo "Host indicated it finished shutting down after $((SECONDS - start))s."
+			result=0
+			break
+		fi
+		if [ "$(power_status)" = "off" ]; then
+			echo "Host power was turned off during the shutdown."
+			result=0
 			break
 		fi
 		sleep 1
-		cnt=$((cnt - 1))
 	done
 
-	if [ $cnt -gt 0 ]; then
-		# Soft poweroff is successful
-		echo "Host indicated it finished shutting down after $((HOST_SHUTDOWN_TIMEOUT_SECONDS - cnt))s."
-		rm -f "${HOST_SHUTDOWN_IN_PROGRESS_FILE}"
-		if [ ! -f "${HOST_SHUTDOWN_ACK_FILE}" ]; then
-			echo "WARNING: host shutdown ack file doesn't exist."
-		fi
-		rm -f "${HOST_SHUTDOWN_ACK_FILE}"
-		set_gpio control-power-n 0
-		sleep 6
-		set_gpio control-power-n 1
-		wait_for_power_off
-	else
-		# Otherwise a later shutdown would be taken for the answer to this one
-		rm -f "${HOST_SHUTDOWN_IN_PROGRESS_FILE}"
-		echo "Soft poweroff was unsuccessful. Host failed to indicate having finished shutting down in ${HOST_SHUTDOWN_TIMEOUT_SECONDS}s."
+	# Otherwise a later shutdown would be taken for the answer to this one
+	rm -f "${HOST_SHUTDOWN_IN_PROGRESS_FILE}" "${HOST_SHUTDOWN_ACK_FILE}"
+	if [ "${result}" != "0" ]; then
+		echo "Host failed to indicate having finished shutting down in ${HOST_SHUTDOWN_TIMEOUT_SECONDS}s."
+	fi
+	return "${result}"
+}
+
+soft_off() {
+	# Both wait for the same signal from the host, and the power is to stay off
+	systemctl stop host-graceful-reboot@0.service 2>/dev/null
+
+	# Nothing would answer, and the power could come on during the wait
+	if [ "$(power_status)" = "off" ]; then
+		echo "Host power is already off."
+		return 0
+	fi
+
+	if ! request_shutdown; then
+		echo "Soft poweroff was unsuccessful."
 		exit 1
 	fi
+
+	# The power button would turn it on again
+	if [ "$(power_status)" = "off" ]; then
+		return 0
+	fi
+	set_gpio control-power-n 0
+	sleep 6
+	set_gpio control-power-n 1
+	wait_for_power_off
+}
+
+# There is no signal that asks the host to reboot. Ask it to shut down, and reset
+# it instead of turning its power off. A host that does not shut down is left
+# alone: it can still be reset with force_reset.
+soft_reset() {
+	if [ "$(power_status)" = "off" ]; then
+		echo "Host power is off."
+		exit 1
+	fi
+
+	if ! request_shutdown; then
+		echo "The host was not reset."
+		exit 1
+	fi
+
+	if [ "$(power_status)" = "off" ]; then
+		exit 1
+	fi
+	# Tell this apart from a host that did not shut down
+	reset_ack || exit 2
 }
 
 force_reset() {
@@ -210,6 +244,8 @@ elif [ "$1" == "host_reboot_wa" ]; then
 	host_reboot_wa
 elif [ "$1" == "soft_off" ]; then
 	soft_off
+elif [ "$1" == "soft_reset" ]; then
+	soft_reset
 elif [ "$1" == "force_off" ]; then
   force_off
 else

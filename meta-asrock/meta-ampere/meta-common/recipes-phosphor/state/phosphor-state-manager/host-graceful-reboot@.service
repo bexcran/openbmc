@@ -1,0 +1,19 @@
+[Unit]
+Description=Shut down and restart host:%i
+# The host is already shutting down, to be turned off
+ConditionPathExists=!/run/openbmc/host@%i-softpoweroff
+
+[Service]
+Type=oneshot
+# Stopped by a request to turn the host off: not a failure
+SuccessExitStatus=TERM
+ExecStart=/usr/libexec/phosphor-state-manager/host-graceful-reboot %i
+# A reset starts a new boot: record its POST codes
+ExecStartPost=/bin/systemctl --no-block restart ampere-boot-progress.service
+# Nothing else stops the target, and the next request would have no effect
+ExecStartPost=/bin/systemctl --no-block stop obmc-host-warm-reboot@%i.target
+# If this is stopped early, a later shutdown must not be taken for this one
+ExecStopPost=/bin/rm -f /run/openbmc/host@%i-softpoweroff /run/openbmc/host@%i-softpoweroff-shutdown-ack
+
+[Install]
+WantedBy=obmc-host-warm-reboot@%i.target

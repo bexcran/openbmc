@@ -1,0 +1,31 @@
+#!/bin/bash
+
+# shellcheck source=meta-asrock/meta-ampere/meta-common/recipes-phosphor/state/phosphor-state-manager/ampere-state-helpers
+source /usr/libexec/phosphor-state-manager/ampere-state-helpers
+
+fail()
+{
+    msg="Host was not restarted: $1"
+    echo "${msg}"
+    add_sel "${msg}" "Error"
+    exit 1
+}
+
+get_host_status
+if [ "$host_status" == "off" ]
+then
+    fail "its power is off"
+fi
+
+msg="Restarting the host after it shuts down"
+echo "${msg}"
+add_sel "${msg}" "Info"
+
+/usr/sbin/ampere_power_util.sh soft_reset
+case $? in
+    0) ;;
+    2) fail "it shut down, but did not respond to the reset" ;;
+    *) fail "it did not shut down when asked" ;;
+esac
+
+exit 0

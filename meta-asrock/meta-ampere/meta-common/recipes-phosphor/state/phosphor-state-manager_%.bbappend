@@ -35,6 +35,10 @@ HOST_DEFAULT_TARGETS:remove = " \
     obmc-host-force-warm-reboot@{}.target.requires/phosphor-reboot-host@{}.service \
     "
 
+HOST_DEFAULT_TARGETS:append = " \
+    obmc-host-warm-reboot@{}.target.requires/host-graceful-reboot@{}.service \
+    "
+
 # Host On/Off
 HOST_DEFAULT_TARGETS:append = " \
     obmc-host-startmin@{}.target.requires/host-poweron@{}.service \
@@ -74,6 +78,7 @@ SRC_URI:append = " \
     file://chassis-powercycle@.service \
     file://host-force-poweroff@.service \
     file://host-graceful-poweroff@.service \
+    file://host-graceful-reboot@.service \
     file://host-poweron@.service \
     file://host-poweron-failure@.service \
     file://host-powercycle@.service \
@@ -82,6 +87,7 @@ SRC_URI:append = " \
     file://chassis-poweron-failure \
     file://chassis-powercycle \
     file://host-graceful-poweroff \
+    file://host-graceful-reboot \
     file://host-force-poweroff \
     file://host-poweron \
     file://host-poweron-failure \
@@ -106,6 +112,7 @@ do_install:append() {
     install -m 0755 ${UNPACKDIR}/chassis-powercycle ${D}${libexecdir}/${PN}/
     install -m 0755 ${UNPACKDIR}/host-force-poweroff ${D}${libexecdir}/${PN}/
     install -m 0755 ${UNPACKDIR}/host-graceful-poweroff ${D}${libexecdir}/${PN}/
+    install -m 0755 ${UNPACKDIR}/host-graceful-reboot ${D}${libexecdir}/${PN}/
     install -m 0755 ${UNPACKDIR}/host-poweron ${D}${libexecdir}/${PN}/
     install -m 0755 ${UNPACKDIR}/host-poweron-failure ${D}${libexecdir}/${PN}/
     install -m 0755 ${UNPACKDIR}/host-powercycle ${D}${libexecdir}/${PN}/

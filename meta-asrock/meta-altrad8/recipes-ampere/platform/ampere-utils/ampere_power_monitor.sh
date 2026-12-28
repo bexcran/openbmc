@@ -68,7 +68,8 @@ clear_targets() {
 	else
 		targets="obmc-host-start obmc-host-startmin obmc-host-start-pre
 			obmc-host-starting obmc-host-started obmc-host-already-on
-			obmc-host-force-warm-reboot obmc-chassis-poweron"
+			obmc-host-force-warm-reboot obmc-host-warm-reboot
+			obmc-chassis-poweron"
 	fi
 
 	# shellcheck disable=SC2046,SC2086
