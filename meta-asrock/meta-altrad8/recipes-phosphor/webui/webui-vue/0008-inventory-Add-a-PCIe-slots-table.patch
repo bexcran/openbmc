@@ -1,0 +1,526 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Mon, 28 Dec 2026 00:07:48 -0700
+Subject: [PATCH] inventory: Add a PCIe slots table
+
+The inventory page had no place for the PCIe slots of a chassis. Show
+them in a table of their own, with the name, whether the slot is in use,
+the type, the PCIe generation and the number of lanes.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/locales/en-US.json                        |  10 ++
+ src/store/index.js                            |   2 +
+ .../modules/HardwareStatus/PcieSlotStore.js   |  55 ++++++
+ .../HardwareStatus/Inventory/Inventory.vue    |  15 ++
+ .../Inventory/InventoryTablePcieSlots.vue     | 167 ++++++++++++++++++
+ .../InventoryTablePcieSlots.spec.js           | 130 ++++++++++++++
+ 6 files changed, 379 insertions(+)
+ create mode 100644 src/store/modules/HardwareStatus/PcieSlotStore.js
+ create mode 100644 src/views/HardwareStatus/Inventory/InventoryTablePcieSlots.vue
+ create mode 100644 tests/unit/views/HardwareStatus/InventoryTablePcieSlots.spec.js
+
+diff --git a/src/locales/en-US.json b/src/locales/en-US.json
+index d507d23..472bcd9 100644
+--- a/src/locales/en-US.json
++++ b/src/locales/en-US.json
+@@ -409,6 +409,7 @@
+         "dimmSlot": "DIMM slot",
+         "drives": "Drives",
+         "fans": "Fans",
++        "pcieSlots": "PCIe slots",
+         "powerSupplies": "Power supplies",
+         "bmcManager": "BMC manager",
+         "chassis": "Chassis",
+@@ -446,6 +447,7 @@
+             "id": "ID",
+             "identifyLed": "Identify LED",
+             "instructionSet": "Instruction set",
++            "lanes": "Lanes",
+             "lastResetTime": "Last reset time",
+             "locationNumber": "Location number",
+             "managerType": "Manager type",
+@@ -462,6 +464,7 @@
+             "name": "Name",
+             "operatingSpeedMhz": "Operating speed",
+             "partNumber": "Part number",
++            "pcieGeneration": "PCIe generation",
+             "power": "Power",
+             "powerInputWatts": "Power input",
+             "processorArchitecture": "Processor architecture",
+@@ -473,6 +476,12 @@
+             "serialNumber": "Serial number",
+             "serviceEnabled": "Service enabled",
+             "serviceEntryPointUuid": "Service entry point UUID",
++            "slotEmpty": "Empty",
++            "slotFullLength": "Full length",
++            "slotHalfLength": "Half length",
++            "slotInUse": "In use",
++            "slotLowProfile": "Low profile",
++            "slotType": "Slot type",
+             "sparePartNumber": "Spare part number",
+             "state": "State",
+             "statusHealthRollup": "Status (Health rollup)",
+@@ -482,6 +491,7 @@
+             "totalCores": "Total cores",
+             "totalSystemMemoryGiB": "Total system memory",
+             "totalThreads": "Total threads",
++            "usage": "Usage",
+             "uuid": "UUID",
+             "version": "Version"
+         },
+diff --git a/src/store/index.js b/src/store/index.js
+index 12a824a..4600901 100644
+--- a/src/store/index.js
++++ b/src/store/index.js
+@@ -17,6 +17,7 @@ import SystemStore from './modules/HardwareStatus/SystemStore';
+ import PowerSupplyStore from './modules/HardwareStatus/PowerSupplyStore';
+ import MemoryStore from './modules/HardwareStatus/MemoryStore';
+ import DriveStore from './modules/HardwareStatus/DriveStore';
++import PcieSlotStore from './modules/HardwareStatus/PcieSlotStore';
+ import FanStore from './modules/HardwareStatus/FanStore';
+ import ChassisStore from './modules/HardwareStatus/ChassisStore';
+ import BmcStore from './modules/HardwareStatus/BmcStore';
+@@ -55,6 +56,7 @@ const store = createStore({
+     system: SystemStore,
+     memory: MemoryStore,
+     drive: DriveStore,
++    pcieSlot: PcieSlotStore,
+     fan: FanStore,
+     chassis: ChassisStore,
+     bmc: BmcStore,
+diff --git a/src/store/modules/HardwareStatus/PcieSlotStore.js b/src/store/modules/HardwareStatus/PcieSlotStore.js
+new file mode 100644
+index 0000000..6b5f7d7
+--- /dev/null
++++ b/src/store/modules/HardwareStatus/PcieSlotStore.js
+@@ -0,0 +1,55 @@
++import api from '@/store/api';
++
++const getMembers = async (uris) => {
++  const responses = await api.all(uris.map((uri) => api.get(uri)));
++  return responses.map(({ data }) => data);
++};
++
++const PcieSlotStore = {
++  namespaced: true,
++  state: {
++    pcieSlots: [],
++  },
++  getters: {
++    pcieSlots: (state) => state.pcieSlots,
++  },
++  mutations: {
++    setPcieSlotInfo: (state, data) => {
++      state.pcieSlots = data.map((slot) => {
++        const { Lanes, Location, PCIeType, SlotType, Status = {} } = slot;
++        return {
++          lanes: Lanes,
++          name: Location?.PartLocation?.ServiceLabel,
++          pcieType: PCIeType,
++          slotType: SlotType,
++          statusState: Status.State,
++        };
++      });
++    },
++  },
++  actions: {
++    async getPcieSlotInfo({ commit }) {
++      return await api
++        .get('/redfish/v1/Chassis')
++        .then(({ data: { Members = [] } }) =>
++          getMembers(Members.map((member) => member['@odata.id'])),
++        )
++        .then((chassis) =>
++          getMembers(
++            chassis
++              .filter(({ PCIeSlots }) => PCIeSlots)
++              .map(({ PCIeSlots }) => PCIeSlots['@odata.id']),
++          ),
++        )
++        .then((pcieSlots) =>
++          commit(
++            'setPcieSlotInfo',
++            pcieSlots.flatMap(({ Slots = [] }) => Slots),
++          ),
++        )
++        .catch((error) => console.log(error));
++    },
++  },
++};
++
++export default PcieSlotStore;
+diff --git a/src/views/HardwareStatus/Inventory/Inventory.vue b/src/views/HardwareStatus/Inventory/Inventory.vue
+index 79e8e5e..2f02b98 100644
+--- a/src/views/HardwareStatus/Inventory/Inventory.vue
++++ b/src/views/HardwareStatus/Inventory/Inventory.vue
+@@ -40,6 +40,9 @@
+     <!-- Fans table -->
+     <table-fans ref="fans" />
+ 
++    <!-- PCIe slots table -->
++    <table-pcie-slots ref="pcieSlots" />
++
+     <!-- Power supplies table -->
+     <table-power-supplies ref="powerSupply" />
+ 
+@@ -60,6 +63,7 @@ import TablePowerSupplies from './InventoryTablePowerSupplies';
+ import TableDimmSlot from './InventoryTableDimmSlot';
+ import TableDrives from './InventoryTableDrives';
+ import TableFans from './InventoryTableFans';
++import TablePcieSlots from './InventoryTablePcieSlots';
+ import TableBmcManager from './InventoryTableBmcManager';
+ import TableChassis from './InventoryTableChassis';
+ import TableProcessors from './InventoryTableProcessors';
+@@ -80,6 +84,7 @@ export default {
+     TableSystem,
+     TableDrives,
+     TableFans,
++    TablePcieSlots,
+     TableBmcManager,
+     TableChassis,
+     TableProcessors,
+@@ -133,6 +138,12 @@ export default {
+           href: '#fans',
+           linkText: i18n.global.t('pageInventory.fans'),
+         },
++        {
++          id: 'pcieSlots',
++          dataRef: 'pcieSlots',
++          href: '#pcieSlots',
++          linkText: i18n.global.t('pageInventory.pcieSlots'),
++        },
+         {
+           id: 'powerSupply',
+           dataRef: 'powerSupply',
+@@ -177,6 +188,9 @@ export default {
+     const fansTablePromise = new Promise((resolve) => {
+       eventBus.$once('hardware-status-fans-complete', resolve);
+     });
++    const pcieSlotsTablePromise = new Promise((resolve) => {
++      eventBus.$once('hardware-status-pcie-slots-complete', resolve);
++    });
+     const powerSuppliesTablePromise = new Promise((resolve) => {
+       eventBus.$once('hardware-status-power-supplies-complete', resolve);
+     });
+@@ -200,6 +214,7 @@ export default {
+       dimmSlotTablePromise,
+       drivesTablePromise,
+       fansTablePromise,
++      pcieSlotsTablePromise,
+       powerSuppliesTablePromise,
+       processorsTablePromise,
+       serviceIndicatorPromise,
+diff --git a/src/views/HardwareStatus/Inventory/InventoryTablePcieSlots.vue b/src/views/HardwareStatus/Inventory/InventoryTablePcieSlots.vue
+new file mode 100644
+index 0000000..e5d4b4f
+--- /dev/null
++++ b/src/views/HardwareStatus/Inventory/InventoryTablePcieSlots.vue
+@@ -0,0 +1,167 @@
++<template>
++  <page-section :section-title="$t('pageInventory.pcieSlots')">
++    <b-row class="align-items-end">
++      <b-col sm="6" md="5" xl="4">
++        <search
++          @change-search="onChangeSearchInput"
++          @clear-search="onClearSearchInput"
++        />
++      </b-col>
++      <b-col sm="6" md="3" xl="2">
++        <table-cell-count
++          :filtered-items-count="filteredRows"
++          :total-number-of-cells="pcieSlots.length"
++        ></table-cell-count>
++      </b-col>
++    </b-row>
++    <b-table
++      v-model:sort-by="sortBy"
++      sort-icon-left
++      must-sort
++      hover
++      responsive="md"
++      thead-class="table-light"
++      show-empty
++      :items="pcieSlots"
++      :fields="fields"
++      :filter="searchFilter"
++      :empty-text="$t('global.table.emptyMessage')"
++      :empty-filtered-text="$t('global.table.emptySearchMessage')"
++      :busy="isBusy"
++      @filtered="onFiltered"
++    >
++      <!-- Usage -->
++      <template #cell(statusState)="{ item }">
++        <status-icon v-if="item.statusState === 'Enabled'" status="success" />
++        {{ formatUsage(item.statusState) }}
++      </template>
++    </b-table>
++  </page-section>
++</template>
++
++<script>
++import eventBus from '@/eventBus';
++import PageSection from '@/components/Global/PageSection';
++import TableCellCount from '@/components/Global/TableCellCount';
++
++import StatusIcon from '@/components/Global/StatusIcon';
++import DataFormatterMixin from '@/components/Mixins/DataFormatterMixin';
++import Search from '@/components/Global/Search';
++import SearchFilterMixin, {
++  searchFilter,
++} from '@/components/Mixins/SearchFilterMixin';
++import i18n from '@/i18n';
++
++export default {
++  components: {
++    PageSection,
++    StatusIcon,
++    Search,
++    TableCellCount,
++  },
++  mixins: [DataFormatterMixin, SearchFilterMixin],
++  data() {
++    return {
++      isBusy: true,
++      fields: [
++        {
++          key: 'name',
++          label: i18n.global.t('pageInventory.table.name'),
++          formatter: this.dataFormatter,
++          sortable: true,
++        },
++        {
++          key: 'statusState',
++          label: i18n.global.t('pageInventory.table.usage'),
++          formatter: this.formatUsage,
++          filterByFormatted: true,
++          sortable: true,
++          tdClass: 'text-nowrap',
++        },
++        {
++          key: 'slotType',
++          label: i18n.global.t('pageInventory.table.slotType'),
++          formatter: this.formatSlotType,
++          filterByFormatted: true,
++          sortable: true,
++        },
++        {
++          key: 'pcieType',
++          label: i18n.global.t('pageInventory.table.pcieGeneration'),
++          formatter: this.dataFormatter,
++          sortable: true,
++        },
++        {
++          key: 'lanes',
++          label: i18n.global.t('pageInventory.table.lanes'),
++          formatter: this.dataFormatter,
++          sortable: true,
++        },
++      ],
++      sortBy: [{ key: 'name', order: 'asc' }],
++      searchFilter: searchFilter,
++      searchTotalFilteredRows: 0,
++    };
++  },
++  computed: {
++    filteredRows() {
++      return this.searchFilter
++        ? this.searchTotalFilteredRows
++        : this.pcieSlots.length;
++    },
++    pcieSlots() {
++      return this.$store.getters['pcieSlot/pcieSlots'];
++    },
++  },
++  created() {
++    this.$store.dispatch('pcieSlot/getPcieSlotInfo').finally(() => {
++      // Emit initial data fetch complete to parent component
++      eventBus.$emit('hardware-status-pcie-slots-complete');
++      this.isBusy = false;
++    });
++  },
++  methods: {
++    onFiltered(filteredItems) {
++      this.searchTotalFilteredRows = filteredItems.length;
++    },
++    /**
++     * Says whether there is something in a slot.
++     *
++     * @param {string} state - The Redfish state of the slot.
++     * @return {string} In use or Empty, or -- if it is not known.
++     */
++    formatUsage(state) {
++      switch (state) {
++        case 'Enabled':
++          return i18n.global.t('pageInventory.table.slotInUse');
++        case 'Absent':
++          return i18n.global.t('pageInventory.table.slotEmpty');
++        default:
++          return this.dataFormatter(state);
++      }
++    },
++    /**
++     * Formats a Redfish slot type, such as FullLength or M2.
++     *
++     * @param {string} type - The Redfish slot type.
++     * @return {string} The type as it is usually written.
++     */
++    formatSlotType(type) {
++      switch (type) {
++        case 'FullLength':
++          return i18n.global.t('pageInventory.table.slotFullLength');
++        case 'HalfLength':
++          return i18n.global.t('pageInventory.table.slotHalfLength');
++        case 'LowProfile':
++          return i18n.global.t('pageInventory.table.slotLowProfile');
++        case 'M2':
++          return 'M.2';
++        case 'U2':
++          return 'U.2';
++        default:
++          return this.dataFormatter(type);
++      }
++    },
++  },
++};
++</script>
+diff --git a/tests/unit/views/HardwareStatus/InventoryTablePcieSlots.spec.js b/tests/unit/views/HardwareStatus/InventoryTablePcieSlots.spec.js
+new file mode 100644
+index 0000000..ad8f2aa
+--- /dev/null
++++ b/tests/unit/views/HardwareStatus/InventoryTablePcieSlots.spec.js
+@@ -0,0 +1,130 @@
++import { flushPromises, mount } from '@vue/test-utils';
++import { createStore } from 'vuex';
++import { beforeEach, describe, expect, it, vi } from 'vitest';
++import api from '@/store/api';
++import PcieSlotStore from '@/store/modules/HardwareStatus/PcieSlotStore';
++import InventoryTablePcieSlots from '@/views/HardwareStatus/Inventory/InventoryTablePcieSlots.vue';
++import { BTable } from 'bootstrap-vue-next';
++import { bootstrapStubs } from '../../testUtils';
++
++vi.mock('@/store/api', () => ({
++  default: { get: vi.fn(), all: (promises) => Promise.all(promises) },
++}));
++
++const CHASSIS = '/redfish/v1/Chassis';
++const link = (uri) => ({ '@odata.id': uri });
++
++const makeStore = () =>
++  createStore({
++    modules: {
++      pcieSlot: { ...PcieSlotStore, state: () => ({ pcieSlots: [] }) },
++    },
++  });
++
++describe('InventoryTablePcieSlots.vue', () => {
++  let resources;
++
++  beforeEach(() => {
++    resources = {
++      [CHASSIS]: {
++        Members: ['board', 'card', 'old'].map((id) => link(`${CHASSIS}/${id}`)),
++      },
++      [`${CHASSIS}/board`]: { PCIeSlots: link(`${CHASSIS}/board/PCIeSlots`) },
++      [`${CHASSIS}/card`]: { PCIeSlots: link(`${CHASSIS}/card/PCIeSlots`) },
++      [`${CHASSIS}/old`]: {},
++      [`${CHASSIS}/board/PCIeSlots`]: {
++        Slots: [
++          {
++            Lanes: 16,
++            Location: { PartLocation: { ServiceLabel: 'PCIE4' } },
++            PCIeType: 'Gen4',
++            SlotType: 'FullLength',
++            Status: { State: 'Enabled' },
++          },
++          {
++            Lanes: 4,
++            Location: { PartLocation: { ServiceLabel: 'M2_2' } },
++            SlotType: 'M2',
++            Status: { State: 'Absent' },
++          },
++          { Lanes: 8 },
++        ],
++      },
++      [`${CHASSIS}/card/PCIeSlots`]: { Slots: [] },
++    };
++    api.get.mockImplementation((uri) =>
++      resources[uri]
++        ? Promise.resolve({ data: resources[uri] })
++        : Promise.reject(new Error(`404 ${uri}`)),
++    );
++  });
++
++  it('loads the slots of every chassis that has them', async () => {
++    const store = makeStore();
++    await store.dispatch('pcieSlot/getPcieSlotInfo');
++    expect(store.getters['pcieSlot/pcieSlots']).toEqual([
++      {
++        lanes: 16,
++        name: 'PCIE4',
++        pcieType: 'Gen4',
++        slotType: 'FullLength',
++        statusState: 'Enabled',
++      },
++      {
++        lanes: 4,
++        name: 'M2_2',
++        pcieType: undefined,
++        slotType: 'M2',
++        statusState: 'Absent',
++      },
++      {
++        lanes: 8,
++        name: undefined,
++        pcieType: undefined,
++        slotType: undefined,
++        statusState: undefined,
++      },
++    ]);
++  });
++
++  it('has no slots if they cannot be loaded', async () => {
++    vi.spyOn(console, 'log').mockImplementation(() => {});
++    delete resources[CHASSIS];
++    const store = makeStore();
++    await store.dispatch('pcieSlot/getPcieSlotInfo');
++    expect(store.getters['pcieSlot/pcieSlots']).toEqual([]);
++  });
++
++  it('says whether a slot is in use and what type it is', async () => {
++    const wrapper = mount(InventoryTablePcieSlots, {
++      global: { plugins: [makeStore()], stubs: bootstrapStubs },
++    });
++    await flushPromises();
++    expect(wrapper.vm.formatUsage('Enabled')).toBe('In use');
++    expect(wrapper.vm.formatUsage('Absent')).toBe('Empty');
++    expect(wrapper.vm.formatUsage(undefined)).toBe('--');
++    expect(wrapper.vm.formatSlotType('FullLength')).toBe('Full length');
++    expect(wrapper.vm.formatSlotType('M2')).toBe('M.2');
++    expect(wrapper.vm.formatSlotType('OCP3Small')).toBe('OCP3Small');
++    expect(wrapper.vm.formatSlotType(undefined)).toBe('--');
++  });
++
++  it('sorts by name and finds slots by what the table shows', async () => {
++    const wrapper = mount(InventoryTablePcieSlots, {
++      global: { plugins: [makeStore()], components: { BTable } },
++    });
++    await flushPromises();
++    const names = () =>
++      wrapper.findAll('tbody tr').map((row) => row.find('td').text());
++    expect(names()).toEqual(['--', 'M2_2', 'PCIE4']);
++
++    wrapper.vm.onChangeSearchInput('in use');
++    await flushPromises();
++    expect(names()).toEqual(['PCIE4']);
++    expect(wrapper.vm.filteredRows).toBe(1);
++
++    wrapper.vm.onChangeSearchInput('m.2');
++    await flushPromises();
++    expect(names()).toEqual(['M2_2']);
++  });
++});
+-- 
+2.98.0
+

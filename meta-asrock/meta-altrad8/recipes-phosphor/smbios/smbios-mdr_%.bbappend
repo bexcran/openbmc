@@ -12,6 +12,9 @@ PACKAGECONFIG:append = " dimm-only-locator"
 # (such as UEFI, TF-A and SCP) in the firmware inventory, named after the
 # component rather than its firmware ID.
 PACKAGECONFIG:append = " firmware-inventory-dbus expose-firmware-component-name"
+# Report a PCIe slot as present only when the host says that it is in use.
+# Without this every slot looks occupied.
+PACKAGECONFIG:append = " slot-drive-presence"
 
 do_install:append() {
     install -d ${D}${datadir}/smbios-mdr

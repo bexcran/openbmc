@@ -1,0 +1,261 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Mon, 28 Dec 2026 00:07:48 -0700
+Subject: [PATCH] pcie_slots: Turn the PCIeSlots resource back on
+
+The resource was reverted because the Redfish validator failed: Chassis
+linked to it, but it returned 404 for a chassis without slots. Return 404
+only when there is no such chassis, and an empty list for a chassis
+without slots.
+
+Also report the name of each slot, and whether there is something in it.
+Without the name there is no way to tell the slots of a board apart.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ docs/Redfish.md                           | 12 +++++
+ redfish-core/lib/chassis.hpp              |  3 ++
+ redfish-core/lib/pcie_slots.hpp           | 54 ++++++++++++++++-------
+ redfish-core/src/redfish.cpp              |  2 +
+ test/redfish-core/lib/pcie_slots_test.cpp | 38 ++++++++++++++--
+ 5 files changed, 90 insertions(+), 19 deletions(-)
+
+diff --git a/docs/Redfish.md b/docs/Redfish.md
+index 77b864b..ac2bf07 100644
+--- a/docs/Redfish.md
++++ b/docs/Redfish.md
+@@ -241,6 +241,7 @@ Fields common to all schemas
+ - LocationIndicatorActive
+ - Manufacturer
+ - Model
++- PCIeSlots
+ - PartNumber
+ - Power
+ - PowerSubsystem
+@@ -286,6 +287,17 @@ Fields common to all schemas
+ - PowerLimitWatts/ControlMode
+ - PowerLimitWatts/SetPoint
+ 
++### /redfish/v1/Chassis/{ChassisId}/PCIeSlots/
++
++#### PCIeSlots
++
++- Slots/HotPluggable
++- Slots/Lanes
++- Slots/Location/PartLocation/ServiceLabel
++- Slots/PCIeType
++- Slots/SlotType
++- Slots/Status/State
++
+ ### /redfish/v1/Chassis/{ChassisId}/Power/
+ 
+ #### Power
+diff --git a/redfish-core/lib/chassis.hpp b/redfish-core/lib/chassis.hpp
+index b8983d4..124847b 100644
+--- a/redfish-core/lib/chassis.hpp
++++ b/redfish-core/lib/chassis.hpp
+@@ -526,6 +526,9 @@ inline void handleDecoratorAssetProperties(
+         boost::urls::format("/redfish/v1/Chassis/{}/NetworkAdapters",
+                             chassisId);
+ 
++    asyncResp->res.jsonValue["PCIeSlots"]["@odata.id"] =
++        boost::urls::format("/redfish/v1/Chassis/{}/PCIeSlots", chassisId);
++
+     // SensorCollection
+     asyncResp->res.jsonValue["Sensors"]["@odata.id"] =
+         boost::urls::format("/redfish/v1/Chassis/{}/Sensors", chassisId);
+diff --git a/redfish-core/lib/pcie_slots.hpp b/redfish-core/lib/pcie_slots.hpp
+index 07ffd0c..ef0f5f0 100644
+--- a/redfish-core/lib/pcie_slots.hpp
++++ b/redfish-core/lib/pcie_slots.hpp
+@@ -8,10 +8,12 @@
+ #include "error_messages.hpp"
+ #include "generated/enums/pcie_device.hpp"
+ #include "generated/enums/pcie_slots.hpp"
++#include "generated/enums/resource.hpp"
+ #include "http_request.hpp"
+ #include "logging.hpp"
+ #include "query.hpp"
+ #include "registries/privilege_registry.hpp"
++#include "utils/chassis_utils.hpp"
+ #include "utils/dbus_utils.hpp"
+ #include "utils/pcie_util.hpp"
+ 
+@@ -65,11 +67,13 @@ inline void onPcieSlotGetAllDone(
+     const size_t* lanes = nullptr;
+     const std::string* slotType = nullptr;
+     const bool* hotPluggable = nullptr;
++    const std::string* locationCode = nullptr;
++    const bool* present = nullptr;
+ 
+     const bool success = sdbusplus::unpackPropertiesNoThrow(
+         dbus_utils::UnpackErrorPrinter(), propertiesList, "Generation",
+         generation, "Lanes", lanes, "SlotType", slotType, "HotPluggable",
+-        hotPluggable);
++        hotPluggable, "LocationCode", locationCode, "Present", present);
+ 
+     if (!success)
+     {
+@@ -126,6 +130,18 @@ inline void onPcieSlotGetAllDone(
+         slot["HotPluggable"] = *hotPluggable;
+     }
+ 
++    if (locationCode != nullptr && !locationCode->empty())
++    {
++        slot["Location"]["PartLocation"]["ServiceLabel"] = *locationCode;
++    }
++
++    if (present != nullptr)
++    {
++        // Whether there is something in the slot
++        slot["Status"]["State"] =
++            *present ? resource::State::Enabled : resource::State::Absent;
++    }
++
+     slots.emplace_back(std::move(slot));
+ }
+ 
+@@ -162,9 +178,10 @@ inline void onMapperAssociationDone(
+         return;
+     }
+ 
++    // All interfaces: the name of the slot and whether something is in it are
++    // not part of Item.PCIeSlot
+     dbus::utility::getAllProperties(
+-        connectionName, pcieSlotPath,
+-        "xyz.openbmc_project.Inventory.Item.PCIeSlot",
++        connectionName, pcieSlotPath, "",
+         [asyncResp](const boost::system::error_code& ec2,
+                     const dbus::utility::DBusPropertiesMap& propertiesList) {
+             onPcieSlotGetAllDone(asyncResp, ec2, propertiesList);
+@@ -182,12 +199,6 @@ inline void onMapperSubtreeDone(
+         messages::internalError(asyncResp->res);
+         return;
+     }
+-    if (subtree.empty())
+-    {
+-        messages::resourceNotFound(asyncResp->res, "Chassis", chassisID);
+-        return;
+-    }
+-
+     BMCWEB_LOG_DEBUG("Get properties for PCIeSlots associated to chassis = {}",
+                      chassisID);
+ 
+@@ -231,14 +242,25 @@ inline void handlePCIeSlotCollectionGet(
+         return;
+     }
+ 
+-    constexpr std::array<std::string_view, 1> interfaces = {
+-        "xyz.openbmc_project.Inventory.Item.PCIeSlot"};
+-    dbus::utility::getSubTree(
+-        "/xyz/openbmc_project/inventory", 0, interfaces,
+-        [asyncResp,
+-         chassisID](const boost::system::error_code& ec,
++    chassis_utils::getValidChassisPath(
++        asyncResp, chassisID,
++        [asyncResp, chassisID](const std::optional<std::string>& chassisPath) {
++            if (!chassisPath)
++            {
++                messages::resourceNotFound(asyncResp->res, "Chassis",
++                                           chassisID);
++                return;
++            }
++
++            constexpr std::array<std::string_view, 1> interfaces = {
++                "xyz.openbmc_project.Inventory.Item.PCIeSlot"};
++            dbus::utility::getSubTree(
++                "/xyz/openbmc_project/inventory", 0, interfaces,
++                [asyncResp, chassisID](
++                    const boost::system::error_code& ec,
+                     const dbus::utility::MapperGetSubTreeResponse& subtree) {
+-            onMapperSubtreeDone(asyncResp, chassisID, ec, subtree);
++                    onMapperSubtreeDone(asyncResp, chassisID, ec, subtree);
++                });
+         });
+ }
+ 
+diff --git a/redfish-core/src/redfish.cpp b/redfish-core/src/redfish.cpp
+index 6cfeea4..71d692b 100644
+--- a/redfish-core/src/redfish.cpp
++++ b/redfish-core/src/redfish.cpp
+@@ -38,6 +38,7 @@
+ #include "odata.hpp"
+ #include "openbmc/openbmc_managers.hpp"
+ #include "pcie.hpp"
++#include "pcie_slots.hpp"
+ #include "power.hpp"
+ #include "power_subsystem.hpp"
+ #include "power_supply.hpp"
+@@ -209,6 +210,7 @@ RedfishService::RedfishService(App& app)
+     requestRoutesSystemPCIeFunction(app);
+     requestRoutesSystemPCIeDeviceCollection(app);
+     requestRoutesSystemPCIeDevice(app);
++    requestRoutesPCIeSlots(app);
+ 
+     requestRoutesSensorCollection(app);
+     requestRoutesSensor(app);
+diff --git a/test/redfish-core/lib/pcie_slots_test.cpp b/test/redfish-core/lib/pcie_slots_test.cpp
+index 3d36122..164721e 100644
+--- a/test/redfish-core/lib/pcie_slots_test.cpp
++++ b/test/redfish-core/lib/pcie_slots_test.cpp
+@@ -86,6 +86,35 @@ TEST(OnPcieSlotGetAllDone, PropertiesMapped)
+     }])"_json);
+ }
+ 
++TEST(OnPcieSlotGetAllDone, NameAndPresenceMapped)
++{
++    auto asyncResp = makeRespWithSlotsArray();
++    dbus::utility::DBusPropertiesMap used = {
++        {"LocationCode", std::string("PCIE4")}, {"Present", true}};
++    dbus::utility::DBusPropertiesMap empty = {
++        {"LocationCode", std::string("PCIE5")}, {"Present", false}};
++    dbus::utility::DBusPropertiesMap unnamed = {
++        {"LocationCode", std::string()}};
++
++    onPcieSlotGetAllDone(asyncResp, {}, used);
++    onPcieSlotGetAllDone(asyncResp, {}, empty);
++    onPcieSlotGetAllDone(asyncResp, {}, unnamed);
++
++    EXPECT_EQ(asyncResp->res.result(), boost::beast::http::status::ok);
++    const nlohmann::json& slots = asyncResp->res.jsonValue["Slots"];
++    ASSERT_EQ(slots.size(), 3);
++    EXPECT_EQ(slots[0], R"({
++        "Location": {"PartLocation": {"ServiceLabel": "PCIE4"}},
++        "Status": {"State": "Enabled"}
++    })"_json);
++    EXPECT_EQ(slots[1], R"({
++        "Location": {"PartLocation": {"ServiceLabel": "PCIE5"}},
++        "Status": {"State": "Absent"}
++    })"_json);
++    EXPECT_FALSE(slots[2].contains("Location"));
++    EXPECT_FALSE(slots[2].contains("Status"));
++}
++
+ TEST(OnPcieSlotGetAllDone, MultipleSlotsAppended)
+ {
+     auto asyncResp = makeRespWithSlotsArray();
+@@ -231,14 +260,17 @@ TEST(OnMapperSubtreeDone, ErrorSetsInternalError)
+               boost::beast::http::status::internal_server_error);
+ }
+ 
+-TEST(OnMapperSubtreeDone, EmptySubtreeReturnsNotFound)
++TEST(OnMapperSubtreeDone, EmptySubtreeReturnsNoSlots)
+ {
+     auto asyncResp = std::make_shared<bmcweb::AsyncResp>();
+ 
+     onMapperSubtreeDone(asyncResp, "chassis0", {}, {});
+ 
+-    EXPECT_EQ(asyncResp->res.result(), boost::beast::http::status::not_found);
+-    EXPECT_FALSE(asyncResp->res.jsonValue.contains("@odata.id"));
++    const nlohmann::json& json = asyncResp->res.jsonValue;
++    EXPECT_EQ(asyncResp->res.result(), boost::beast::http::status::ok);
++    EXPECT_EQ(json["@odata.id"], "/redfish/v1/Chassis/chassis0/PCIeSlots");
++    EXPECT_TRUE(json["Slots"].is_array());
++    EXPECT_TRUE(json["Slots"].empty());
+ }
+ 
+ TEST(OnMapperSubtreeDone, NoServicePopulatesCollection)
+-- 
+2.98.0
+

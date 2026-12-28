@@ -8,4 +8,5 @@ SRC_URI += " \
     file://0005-firmware-Say-why-an-update-failed-and-how-far-it-got.patch \
     file://0006-inventory-Show-the-fan-speed-with-the-right-unit.patch \
     file://0007-inventory-Add-a-drives-table.patch \
+    file://0008-inventory-Add-a-PCIe-slots-table.patch \
     "
