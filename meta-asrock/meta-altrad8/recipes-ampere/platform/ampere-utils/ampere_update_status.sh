@@ -17,6 +17,7 @@
 #        update_done
 
 UPDATE_ID=""
+UPDATE_SERVICE=""
 UPDATE_IMAGE="firmware image"
 UPDATE_DEVICE="host firmware"
 UPDATE_STAGE="preparing"
@@ -34,11 +35,21 @@ EOF
 }
 
 update_progress() { # <percent>
+	local path=/xyz/openbmc_project/software/$UPDATE_ID
+	local interface=xyz.openbmc_project.Software.ActivationProgress
 	[ -n "$UPDATE_ID" ] || return 0
-	busctl set-property xyz.openbmc_project.Software.BMC.Updater \
-		"/xyz/openbmc_project/software/$UPDATE_ID" \
-		xyz.openbmc_project.Software.ActivationProgress Progress y "$1" \
-		> /dev/null 2>&1 || true
+	# The name of the update service depends on how it was built
+	if [ -z "$UPDATE_SERVICE" ]; then
+		UPDATE_SERVICE=$(busctl call xyz.openbmc_project.ObjectMapper \
+			/xyz/openbmc_project/object_mapper \
+			xyz.openbmc_project.ObjectMapper GetObject sas \
+			"$path" 1 "$interface" 2> /dev/null | cut -d '"' -f 2) || true
+	fi
+	if [ -z "$UPDATE_SERVICE" ] ||
+		! busctl set-property "$UPDATE_SERVICE" "$path" "$interface" \
+			Progress y "$1" > /dev/null; then
+		echo "The progress ($1%) could not be reported"
+	fi
 }
 
 update_init() { # <image file> <what is being updated>
