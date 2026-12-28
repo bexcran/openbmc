@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 22:18:29 -0700
+Subject: [PATCH] ARM: dts: aspeed: altrad8: Add a partition for TF-A and UEFI
+
+Firmware images for Ampere Altra usually hold TF-A and UEFI together, the
+way they are in the flash from 4 MB on. Add a partition that spans the two
+existing ones, so that such an image can be written as it is.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts b/arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts
+index 5b1f612..a8055ed 100644
+--- a/arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts
++++ b/arch/arm/boot/dts/aspeed/aspeed-bmc-asrock-altrad8.dts
+@@ -584,6 +584,12 @@
+ 			#address-cells = <1>;
+ 			#size-cells = <1>;
+ 
++			/* TF-A and UEFI together */
++			code@400000 {
++				reg = <0x400000 0x1C00000>;
++				label = "pnor-code";
++			};
++
+ 			tfa@400000 {
+ 				reg = <0x400000 0x200000>;
+ 				label = "pnor-tfa";
+-- 
+2.98.0
+

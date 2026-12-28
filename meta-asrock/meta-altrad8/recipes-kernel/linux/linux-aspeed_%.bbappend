@@ -8,6 +8,7 @@ SRC_URI += " \
             file://0004-mctp-i2c-Keep-muxes-connected-while-waiting-for-a-re.patch \
             file://0005-ARM-dts-aspeed-altrad8-Enable-MCTP-on-the-PCIe-slots.patch \
             file://0006-mctp-i2c-Do-not-warn-when-no-endpoint-acknowledges-i.patch \
+            file://0007-ARM-dts-aspeed-altrad8-Add-a-partition-for-TF-A-and-.patch \
             "
 
 

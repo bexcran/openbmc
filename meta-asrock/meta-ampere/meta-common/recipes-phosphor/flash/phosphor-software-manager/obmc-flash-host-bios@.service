@@ -5,4 +5,5 @@ Description=Ampere service for flashing the Host firmware image
 Type=oneshot
 RemainAfterExit=no
 ExecStart=/usr/sbin/firmware_update.sh /tmp/images/%I
-TimeoutSec=600
+# Shutting the host down can take 5 minutes, before the flash is written
+TimeoutSec=1800

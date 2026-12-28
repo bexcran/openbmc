@@ -38,9 +38,10 @@ if [ ! -f "$MANIFEST_PATH" ]; then
 	exit 1
 fi
 
-EXTENDED_VERSION=$(awk '/ExtendedVersion/ {print}' "${MANIFEST_PATH}" | cut -d "=" -f 2)
+# OpenBMC's gen-bios-tar puts the value in quotes
+EXTENDED_VERSION=$(awk '/ExtendedVersion/ {print}' "${MANIFEST_PATH}" | cut -d "=" -f 2 | tr -d '"')
 
-# If the ExtendedVersion is empty, set default to update UEFI/EDKII on primary device
+# If the ExtendedVersion is empty, set default to update the host firmware on primary device
 if [ -z "$EXTENDED_VERSION" ]
 then
 	EXTENDED_VERSION="primary"
@@ -49,13 +50,14 @@ fi
 # Assign the command based on the ExtendedVersion
 case ${EXTENDED_VERSION} in
 	"primary")
-		IMAGE=$(find "${IMG_PATH}" -type f \( -name "*.img" -o -name "*.bin" -o -name "*.rom" \))
-		# Flash the UEFI + ATF (TF-A) only by default
-		CMD="/usr/sbin/ampere_flash_bios.sh --code $IMAGE"
+		IMAGE=$(find "${IMG_PATH}" -type f \( -name "*.img" -o -name "*.bin" -o -name "*.rom" -o -name "*.spi" \))
+		# The contents of the image decide what is flashed: UEFI, TF-A (ATF)
+		# and UEFI, or the whole SPI-NOR flash
+		CMD="/usr/sbin/ampere_flash_bios.sh $IMAGE"
 		;;
 
 	"primary-full")
-		IMAGE=$(find "${IMG_PATH}" -type f \( -name "*.img" -o -name "*.bin" -o -name "*.rom" \))
+		IMAGE=$(find "${IMG_PATH}" -type f \( -name "*.img" -o -name "*.bin" -o -name "*.rom" -o -name "*.spi" \))
 		CMD="/usr/sbin/ampere_flash_bios.sh --full $IMAGE"
 		;;
 
