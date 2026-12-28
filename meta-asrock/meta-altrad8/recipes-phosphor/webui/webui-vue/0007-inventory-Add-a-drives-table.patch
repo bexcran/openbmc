@@ -1,0 +1,566 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 17:45:49 -0700
+Subject: [PATCH 7/7] inventory: Add a drives table
+
+The inventory page had no place for the drives that a BMC lists below its
+storage subsystems. Show them in a table of their own, with the model,
+capacity, part number and serial number.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/locales/en-US.json                        |   6 +
+ src/store/index.js                            |   2 +
+ .../modules/HardwareStatus/DriveStore.js      |  67 +++++
+ .../HardwareStatus/Inventory/Inventory.vue    |  15 ++
+ .../Inventory/InventoryTableDrives.vue        | 248 ++++++++++++++++++
+ .../InventoryTableDrives.spec.js              |  79 ++++++
+ 6 files changed, 417 insertions(+)
+ create mode 100644 src/store/modules/HardwareStatus/DriveStore.js
+ create mode 100644 src/views/HardwareStatus/Inventory/InventoryTableDrives.vue
+ create mode 100644 tests/unit/views/HardwareStatus/InventoryTableDrives.spec.js
+
+diff --git a/src/locales/en-US.json b/src/locales/en-US.json
+index bb221d9..d507d23 100644
+--- a/src/locales/en-US.json
++++ b/src/locales/en-US.json
+@@ -407,6 +407,7 @@
+     },
+     "pageInventory": {
+         "dimmSlot": "DIMM slot",
++        "drives": "Drives",
+         "fans": "Fans",
+         "powerSupplies": "Power supplies",
+         "bmcManager": "BMC manager",
+@@ -425,6 +426,7 @@
+             "baseModuleType": "Base module type",
+             "busWidthBits": "Bus width",
+             "bmcDateTime": "BMC date and time",
++            "capacityBytes": "Capacity",
+             "capacityMiB": "Capacity",
+             "chassisType": "Chassis type",
+             "connectTypesSupported": "Connect types supported",
+@@ -451,6 +453,7 @@
+             "maxConcurrentSessions": "Max concurrent sessions",
+             "maxSpeedMHz": "Max speed",
+             "maxPowerWatts": "Max power",
++            "mediaType": "Media type",
+             "memoryType": "Memory type",
+             "memorySummary": "Memory summary",
+             "minPowerWatts": "Min power",
+@@ -464,6 +467,7 @@
+             "processorArchitecture": "Processor architecture",
+             "processorSummary": "Processor summary",
+             "processorType": "Processor type",
++            "protocol": "Protocol",
+             "rankCount": "Rank count",
+             "serialConsole": "Serial console",
+             "serialNumber": "Serial number",
+@@ -1329,11 +1333,13 @@
+     "unit": {
+         "℃": "℃",
+         "bit": "bit",
++        "GB": "GB",
+         "GiB": "GiB",
+         "MHz": "MHz",
+         "MiB": "MiB",
+         "Percent": "%",
+         "RPM": "RPM",
++        "TB": "TB",
+         "V": "V",
+         "W": "W"
+     }
+diff --git a/src/store/index.js b/src/store/index.js
+index 2b22fde..12a824a 100644
+--- a/src/store/index.js
++++ b/src/store/index.js
+@@ -16,6 +16,7 @@ import DumpsStore from './modules/Logs/DumpsStore';
+ import SystemStore from './modules/HardwareStatus/SystemStore';
+ import PowerSupplyStore from './modules/HardwareStatus/PowerSupplyStore';
+ import MemoryStore from './modules/HardwareStatus/MemoryStore';
++import DriveStore from './modules/HardwareStatus/DriveStore';
+ import FanStore from './modules/HardwareStatus/FanStore';
+ import ChassisStore from './modules/HardwareStatus/ChassisStore';
+ import BmcStore from './modules/HardwareStatus/BmcStore';
+@@ -53,6 +54,7 @@ const store = createStore({
+     certificates: CertificatesStore,
+     system: SystemStore,
+     memory: MemoryStore,
++    drive: DriveStore,
+     fan: FanStore,
+     chassis: ChassisStore,
+     bmc: BmcStore,
+diff --git a/src/store/modules/HardwareStatus/DriveStore.js b/src/store/modules/HardwareStatus/DriveStore.js
+new file mode 100644
+index 0000000..1b8dc85
+--- /dev/null
++++ b/src/store/modules/HardwareStatus/DriveStore.js
+@@ -0,0 +1,67 @@
++import api from '@/store/api';
++
++const getMembers = async (uris) => {
++  const responses = await api.all(uris.map((uri) => api.get(uri)));
++  return responses.map(({ data }) => data);
++};
++
++const DriveStore = {
++  namespaced: true,
++  state: {
++    drives: [],
++  },
++  getters: {
++    drives: (state) => state.drives,
++  },
++  mutations: {
++    setDriveInfo: (state, data) => {
++      state.drives = data.map((drive) => {
++        const {
++          CapacityBytes,
++          Id,
++          Manufacturer,
++          MediaType,
++          Model,
++          Name,
++          PartNumber,
++          Protocol,
++          SerialNumber,
++          Status = {},
++        } = drive;
++        return {
++          id: Id,
++          capacityBytes: CapacityBytes,
++          health: Status.Health,
++          manufacturer: Manufacturer,
++          mediaType: MediaType,
++          model: Model,
++          name: Name,
++          partNumber: PartNumber,
++          protocol: Protocol,
++          serialNumber: SerialNumber,
++          statusState: Status.State,
++        };
++      });
++    },
++  },
++  actions: {
++    async getDriveInfo({ commit }) {
++      return await api
++        .get(`${await this.dispatch('global/getSystemPath')}/Storage`)
++        .then(({ data: { Members = [] } }) =>
++          getMembers(Members.map((member) => member['@odata.id'])),
++        )
++        .then((storage) => {
++          // A drive can be listed by more than one storage subsystem
++          const uris = storage.flatMap(({ Drives = [] }) =>
++            Drives.map((drive) => drive['@odata.id']),
++          );
++          return getMembers([...new Set(uris)]);
++        })
++        .then((drives) => commit('setDriveInfo', drives))
++        .catch((error) => console.log(error));
++    },
++  },
++};
++
++export default DriveStore;
+diff --git a/src/views/HardwareStatus/Inventory/Inventory.vue b/src/views/HardwareStatus/Inventory/Inventory.vue
+index f49b231..79e8e5e 100644
+--- a/src/views/HardwareStatus/Inventory/Inventory.vue
++++ b/src/views/HardwareStatus/Inventory/Inventory.vue
+@@ -34,6 +34,9 @@
+     <!-- DIMM slot table -->
+     <table-dimm-slot ref="dimms" />
+ 
++    <!-- Drives table -->
++    <table-drives ref="drives" />
++
+     <!-- Fans table -->
+     <table-fans ref="fans" />
+ 
+@@ -55,6 +58,7 @@ import ServiceIndicator from './InventoryServiceIndicator';
+ import TableSystem from './InventoryTableSystem';
+ import TablePowerSupplies from './InventoryTablePowerSupplies';
+ import TableDimmSlot from './InventoryTableDimmSlot';
++import TableDrives from './InventoryTableDrives';
+ import TableFans from './InventoryTableFans';
+ import TableBmcManager from './InventoryTableBmcManager';
+ import TableChassis from './InventoryTableChassis';
+@@ -74,6 +78,7 @@ export default {
+     TableDimmSlot,
+     TablePowerSupplies,
+     TableSystem,
++    TableDrives,
+     TableFans,
+     TableBmcManager,
+     TableChassis,
+@@ -116,6 +121,12 @@ export default {
+           href: '#dimms',
+           linkText: i18n.global.t('pageInventory.dimmSlot'),
+         },
++        {
++          id: 'drives',
++          dataRef: 'drives',
++          href: '#drives',
++          linkText: i18n.global.t('pageInventory.drives'),
++        },
+         {
+           id: 'fans',
+           dataRef: 'fans',
+@@ -160,6 +171,9 @@ export default {
+     const dimmSlotTablePromise = new Promise((resolve) => {
+       eventBus.$once('hardware-status-dimm-slot-complete', resolve);
+     });
++    const drivesTablePromise = new Promise((resolve) => {
++      eventBus.$once('hardware-status-drives-complete', resolve);
++    });
+     const fansTablePromise = new Promise((resolve) => {
+       eventBus.$once('hardware-status-fans-complete', resolve);
+     });
+@@ -184,6 +198,7 @@ export default {
+       bmcManagerTablePromise,
+       chassisTablePromise,
+       dimmSlotTablePromise,
++      drivesTablePromise,
+       fansTablePromise,
+       powerSuppliesTablePromise,
+       processorsTablePromise,
+diff --git a/src/views/HardwareStatus/Inventory/InventoryTableDrives.vue b/src/views/HardwareStatus/Inventory/InventoryTableDrives.vue
+new file mode 100644
+index 0000000..7d0cc15
+--- /dev/null
++++ b/src/views/HardwareStatus/Inventory/InventoryTableDrives.vue
+@@ -0,0 +1,248 @@
++<template>
++  <page-section :section-title="$t('pageInventory.drives')">
++    <b-row class="align-items-end">
++      <b-col sm="6" md="5" xl="4">
++        <search
++          @change-search="onChangeSearchInput"
++          @clear-search="onClearSearchInput"
++        />
++      </b-col>
++      <b-col sm="6" md="3" xl="2">
++        <table-cell-count
++          :filtered-items-count="filteredRows"
++          :total-number-of-cells="drives.length"
++        ></table-cell-count>
++      </b-col>
++    </b-row>
++    <b-table
++      sort-icon-left
++      must-sort
++      hover
++      responsive="md"
++      thead-class="table-light"
++      :sort-by="['name']"
++      show-empty
++      :items="drives"
++      :fields="fields"
++      :filter="searchFilter"
++      :empty-text="$t('global.table.emptyMessage')"
++      :empty-filtered-text="$t('global.table.emptySearchMessage')"
++      :busy="isBusy"
++      @filtered="onFiltered"
++    >
++      <!-- Expand chevron icon -->
++      <template #cell(expandRow)="row">
++        <b-button
++          variant="link"
++          data-test-id="hardwareStatus-button-expandDrives"
++          :title="expandRowLabel"
++          class="btn-icon-only"
++          :class="{ collapsed: !row.detailsShowing }"
++          @click="toggleRowDetails(row)"
++        >
++          <icon-chevron />
++          <span class="visually-hidden">{{ expandRowLabel }}</span>
++        </b-button>
++      </template>
++
++      <!-- StatusState -->
++      <template #cell(statusState)="{ value }">
++        <status-icon :status="statusStateIcon(value)" />
++        {{ value }}
++      </template>
++
++      <template #row-details="{ item }">
++        <b-container fluid>
++          <b-row>
++            <b-col sm="6" xl="4">
++              <dl>
++                <!-- ID -->
++                <dt>{{ $t('pageInventory.table.id') }}:</dt>
++                <dd>{{ dataFormatter(item.id) }}</dd>
++              </dl>
++              <dl>
++                <!-- Manufacturer -->
++                <dt>{{ $t('pageInventory.table.manufacturer') }}:</dt>
++                <dd>{{ dataFormatter(item.manufacturer) }}</dd>
++              </dl>
++              <dl>
++                <!-- Media type -->
++                <dt>{{ $t('pageInventory.table.mediaType') }}:</dt>
++                <dd>{{ dataFormatter(item.mediaType) }}</dd>
++              </dl>
++              <dl>
++                <!-- Protocol -->
++                <dt>{{ $t('pageInventory.table.protocol') }}:</dt>
++                <dd>{{ dataFormatter(item.protocol) }}</dd>
++              </dl>
++            </b-col>
++            <b-col sm="6" xl="4">
++              <dl>
++                <!-- Status state -->
++                <dt>{{ $t('pageInventory.table.statusState') }}:</dt>
++                <dd>{{ dataFormatter(item.statusState) }}</dd>
++              </dl>
++              <dl>
++                <!-- Health -->
++                <dt>{{ $t('pageInventory.table.health') }}:</dt>
++                <dd>{{ dataFormatter(item.health) }}</dd>
++              </dl>
++            </b-col>
++          </b-row>
++        </b-container>
++      </template>
++    </b-table>
++  </page-section>
++</template>
++
++<script>
++import eventBus from '@/eventBus';
++import PageSection from '@/components/Global/PageSection';
++import IconChevron from '@carbon/icons-vue/es/chevron--down/20';
++import TableCellCount from '@/components/Global/TableCellCount';
++
++import StatusIcon from '@/components/Global/StatusIcon';
++import DataFormatterMixin from '@/components/Mixins/DataFormatterMixin';
++import TableSortMixin from '@/components/Mixins/TableSortMixin';
++import Search from '@/components/Global/Search';
++import SearchFilterMixin, {
++  searchFilter,
++} from '@/components/Mixins/SearchFilterMixin';
++import TableRowExpandMixin, {
++  expandRowLabel,
++} from '@/components/Mixins/TableRowExpandMixin';
++import i18n from '@/i18n';
++
++export default {
++  components: {
++    IconChevron,
++    PageSection,
++    StatusIcon,
++    Search,
++    TableCellCount,
++  },
++  mixins: [
++    TableRowExpandMixin,
++    DataFormatterMixin,
++    TableSortMixin,
++    SearchFilterMixin,
++  ],
++  data() {
++    return {
++      isBusy: true,
++      fields: [
++        {
++          key: 'expandRow',
++          label: '',
++          tdClass: 'table-row-expand',
++          sortable: false,
++        },
++        {
++          key: 'name',
++          label: i18n.global.t('pageInventory.table.name'),
++          formatter: this.dataFormatter,
++          sortable: true,
++        },
++        {
++          key: 'statusState',
++          label: i18n.global.t('pageInventory.table.state'),
++          formatter: this.dataFormatter,
++          tdClass: 'text-nowrap',
++        },
++        {
++          key: 'model',
++          label: i18n.global.t('pageInventory.table.model'),
++          formatter: this.dataFormatter,
++          sortable: true,
++        },
++        {
++          key: 'capacityBytes',
++          label: i18n.global.t('pageInventory.table.capacityBytes'),
++          formatter: this.formatCapacity,
++          sortable: true,
++        },
++        {
++          key: 'partNumber',
++          label: i18n.global.t('pageInventory.table.partNumber'),
++          formatter: this.dataFormatter,
++          sortable: true,
++        },
++        {
++          key: 'serialNumber',
++          label: i18n.global.t('pageInventory.table.serialNumber'),
++          formatter: this.dataFormatter,
++        },
++      ],
++      searchFilter: searchFilter,
++      searchTotalFilteredRows: 0,
++      expandRowLabel: expandRowLabel,
++    };
++  },
++  computed: {
++    filteredRows() {
++      return this.searchFilter
++        ? this.searchTotalFilteredRows
++        : this.drives.length;
++    },
++    drives() {
++      return this.$store.getters['drive/drives'];
++    },
++  },
++  created() {
++    this.$store.dispatch('drive/getDriveInfo').finally(() => {
++      // Emit initial data fetch complete to parent component
++      eventBus.$emit('hardware-status-drives-complete');
++      this.isBusy = false;
++    });
++  },
++  methods: {
++    sortCompare(a, b, key) {
++      if (key === 'statusState') {
++        return this.sortStatusState(a, b, key);
++      }
++    },
++    onFiltered(filteredItems) {
++      this.searchTotalFilteredRows = filteredItems.length;
++    },
++    /**
++     * Formats a capacity in the decimal units that drives are sold by.
++     *
++     * @param {number} bytes - The capacity in bytes.
++     * @return {string} The capacity in GB or TB, or -- if it is not known.
++     */
++    formatCapacity(bytes) {
++      if (!bytes) return this.dataFormatter();
++      return bytes < 1e12
++        ? `${Math.round(bytes / 1e9)} ${i18n.global.t('unit.GB')}`
++        : `${parseFloat((bytes / 1e12).toFixed(2))} ${i18n.global.t('unit.TB')}`;
++    },
++    /**
++     * Returns the appropriate icon based on the given status.
++     *
++     * @param {string} status - The status to determine the icon for.
++     * @return {string} The icon corresponding to the given status.
++     */
++    statusStateIcon(status) {
++      switch (status) {
++        case 'Enabled':
++          return 'success';
++        case 'Absent':
++          return 'warning';
++        default:
++          return '';
++      }
++    },
++    /**
++     * Sorts the status state of two objects based on the provided key.
++     *
++     * @param {Object} a - The first object to compare.
++     * @param {Object} b - The second object to compare.
++     * @param {string} key - The key to use for comparison.
++     */
++    sortStatusState(a, b, key) {
++      const statusState = ['Enabled', 'Absent'];
++      return statusState.indexOf(a[key]) - statusState.indexOf(b[key]);
++    },
++  },
++};
++</script>
+diff --git a/tests/unit/views/HardwareStatus/InventoryTableDrives.spec.js b/tests/unit/views/HardwareStatus/InventoryTableDrives.spec.js
+new file mode 100644
+index 0000000..78c7be4
+--- /dev/null
++++ b/tests/unit/views/HardwareStatus/InventoryTableDrives.spec.js
+@@ -0,0 +1,79 @@
++import { flushPromises, mount } from '@vue/test-utils';
++import { createStore } from 'vuex';
++import { beforeEach, describe, expect, it, vi } from 'vitest';
++import api from '@/store/api';
++import DriveStore from '@/store/modules/HardwareStatus/DriveStore';
++import InventoryTableDrives from '@/views/HardwareStatus/Inventory/InventoryTableDrives.vue';
++import { bootstrapStubs } from '../../testUtils';
++
++vi.mock('@/store/api', () => ({
++  default: { get: vi.fn(), all: (promises) => Promise.all(promises) },
++}));
++
++const STORAGE = '/redfish/v1/Systems/system/Storage';
++const DRIVE = `${STORAGE}/1/Drives/Samsung_PM9A3_58`;
++const link = (uri) => ({ '@odata.id': uri });
++
++const makeStore = () =>
++  createStore({
++    modules: {
++      drive: { ...DriveStore, state: () => ({ drives: [] }) },
++      global: {
++        namespaced: true,
++        actions: { getSystemPath: () => '/redfish/v1/Systems/system' },
++      },
++    },
++  });
++
++describe('InventoryTableDrives.vue', () => {
++  let resources;
++
++  beforeEach(() => {
++    resources = {
++      [STORAGE]: { Members: [link(`${STORAGE}/1`), link(`${STORAGE}/2`)] },
++      [`${STORAGE}/1`]: { Drives: [link(DRIVE)] },
++      [`${STORAGE}/2`]: { Drives: [link(DRIVE)] },
++      [DRIVE]: {
++        Id: 'Samsung_PM9A3_58',
++        CapacityBytes: 960197124096,
++        Model: 'PM9A3',
++        Status: { State: 'Enabled' },
++      },
++    };
++    api.get.mockImplementation((uri) =>
++      resources[uri]
++        ? Promise.resolve({ data: resources[uri] })
++        : Promise.reject(new Error(`404 ${uri}`)),
++    );
++  });
++
++  it('loads each drive of the storage subsystems once', async () => {
++    const store = makeStore();
++    await store.dispatch('drive/getDriveInfo');
++    expect(store.getters['drive/drives']).toHaveLength(1);
++    expect(store.getters['drive/drives'][0]).toMatchObject({
++      id: 'Samsung_PM9A3_58',
++      capacityBytes: 960197124096,
++      model: 'PM9A3',
++      statusState: 'Enabled',
++    });
++  });
++
++  it('has no drives if the system has no storage', async () => {
++    vi.spyOn(console, 'log').mockImplementation(() => {});
++    delete resources[STORAGE];
++    const store = makeStore();
++    await store.dispatch('drive/getDriveInfo');
++    expect(store.getters['drive/drives']).toEqual([]);
++  });
++
++  it('formats capacities in decimal units', async () => {
++    const wrapper = mount(InventoryTableDrives, {
++      global: { plugins: [makeStore()], stubs: bootstrapStubs },
++    });
++    await flushPromises();
++    expect(wrapper.vm.formatCapacity(960197124096)).toBe('960 GB');
++    expect(wrapper.vm.formatCapacity(3840755982336)).toBe('3.84 TB');
++    expect(wrapper.vm.formatCapacity(undefined)).toBe('--');
++  });
++});

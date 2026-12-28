@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 17:43:27 -0700
+Subject: [PATCH 6/7] inventory: Show the fan speed with the right unit
+
+The Reading of a fan's SpeedPercent is a percentage, but the fans table
+labelled it RPM. Show it as a percentage, and show the SpeedRPM next to
+it if the service reports one.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/store/modules/HardwareStatus/FanStore.js  |  3 +-
+ .../Inventory/InventoryTableFans.vue          | 21 +++++++++++---
+ .../HardwareStatus/InventoryTableFans.spec.js | 29 +++++++++++++++++++
+ 3 files changed, 48 insertions(+), 5 deletions(-)
+ create mode 100644 tests/unit/views/HardwareStatus/InventoryTableFans.spec.js
+
+diff --git a/src/store/modules/HardwareStatus/FanStore.js b/src/store/modules/HardwareStatus/FanStore.js
+index 202a432..dbe32e3 100644
+--- a/src/store/modules/HardwareStatus/FanStore.js
++++ b/src/store/modules/HardwareStatus/FanStore.js
+@@ -23,7 +23,8 @@ const FanStore = {
+           id: Id,
+           health: Status.Health,
+           name: Name,
+-          speed: SpeedPercent.Reading,
++          speedPercent: SpeedPercent.Reading,
++          speedRpm: SpeedPercent.SpeedRPM,
+           statusState: Status.State,
+           healthRollup: Status.HealthRollup,
+           partNumber: PartNumber,
+diff --git a/src/views/HardwareStatus/Inventory/InventoryTableFans.vue b/src/views/HardwareStatus/Inventory/InventoryTableFans.vue
+index 3b8adf6..f41dd50 100644
+--- a/src/views/HardwareStatus/Inventory/InventoryTableFans.vue
++++ b/src/views/HardwareStatus/Inventory/InventoryTableFans.vue
+@@ -80,10 +80,7 @@
+               <dl>
+                 <!-- Fan speed -->
+                 <dt>{{ $t('pageInventory.table.fanSpeed') }}:</dt>
+-                <dd>
+-                  {{ dataFormatter(item.speed) }}
+-                  {{ $t('unit.RPM') }}
+-                </dd>
++                <dd>{{ dataFormatter(formatSpeed(item)) }}</dd>
+               </dl>
+             </b-col>
+             <b-col sm="6" xl="4">
+@@ -211,6 +208,22 @@ export default {
+     onFiltered(filteredItems) {
+       this.searchTotalFilteredRows = filteredItems.length;
+     },
++    /**
++     * Formats the speed of a fan as RPM, percent or both, depending on what
++     * the service reports.
++     *
++     * @param {Object} fan - The fan to format the speed of.
++     * @return {string} The speed, or an empty string if it is not known.
++     */
++    formatSpeed({ speedRpm, speedPercent }) {
++      const rpm = Number.isFinite(speedRpm)
++        ? `${Math.round(speedRpm)} ${i18n.global.t('unit.RPM')}`
++        : '';
++      const percent = Number.isFinite(speedPercent)
++        ? `${Math.round(speedPercent)}${i18n.global.t('unit.Percent')}`
++        : '';
++      return rpm && percent ? `${rpm} (${percent})` : rpm || percent;
++    },
+     /**
+      * Returns the appropriate icon based on the given status.
+      *
+diff --git a/tests/unit/views/HardwareStatus/InventoryTableFans.spec.js b/tests/unit/views/HardwareStatus/InventoryTableFans.spec.js
+new file mode 100644
+index 0000000..6f0a37d
+--- /dev/null
++++ b/tests/unit/views/HardwareStatus/InventoryTableFans.spec.js
+@@ -0,0 +1,29 @@
++import { mount } from '@vue/test-utils';
++import { createStore } from 'vuex';
++import { describe, expect, it } from 'vitest';
++import InventoryTableFans from '@/views/HardwareStatus/Inventory/InventoryTableFans.vue';
++import { bootstrapStubs } from '../../testUtils';
++
++describe('InventoryTableFans.vue', () => {
++  const store = createStore({
++    modules: {
++      fan: {
++        namespaced: true,
++        getters: { fans: () => [] },
++        actions: { getFanInfo: () => {} },
++      },
++    },
++  });
++
++  it('shows the fan speed with its unit', () => {
++    const { vm } = mount(InventoryTableFans, {
++      global: { plugins: [store], stubs: bootstrapStubs },
++    });
++    expect(vm.formatSpeed({ speedRpm: 772, speedPercent: 44.7059 })).toBe(
++      '772 RPM (45%)',
++    );
++    expect(vm.formatSpeed({ speedPercent: 44.7059 })).toBe('45%');
++    expect(vm.formatSpeed({ speedRpm: 0 })).toBe('0 RPM');
++    expect(vm.formatSpeed({})).toBe('');
++  });
++});

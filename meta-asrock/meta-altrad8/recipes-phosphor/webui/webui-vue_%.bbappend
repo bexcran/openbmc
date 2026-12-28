@@ -6,4 +6,6 @@ SRC_URI += " \
     file://0003-firmware-Show-the-progress-of-an-update.patch \
     file://0004-firmware-Remove-the-backup-image.patch \
     file://0005-firmware-Say-why-an-update-failed-and-how-far-it-got.patch \
+    file://0006-inventory-Show-the-fan-speed-with-the-right-unit.patch \
+    file://0007-inventory-Add-a-drives-table.patch \
     "
