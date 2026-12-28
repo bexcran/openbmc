@@ -9,4 +9,5 @@ SRC_URI += " \
     file://0006-inventory-Show-the-fan-speed-with-the-right-unit.patch \
     file://0007-inventory-Add-a-drives-table.patch \
     file://0008-inventory-Add-a-PCIe-slots-table.patch \
+    file://0009-firmware-Show-the-version-of-each-part-of-the-host-f.patch \
     "

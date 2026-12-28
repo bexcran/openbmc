@@ -1,0 +1,269 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Mon, 28 Dec 2026 00:22:39 -0700
+Subject: [PATCH] firmware: Show the version of each part of the host firmware
+
+A host can list the parts of its firmware, such as UEFI and TF-A, in
+SMBIOS type 45 records. The BMC adds them to the firmware inventory, but
+the web UI only used the entries linked to the BMC or the BIOS, and
+showed the single version string of the BIOS.
+
+Show the name and version of each part instead, on the firmware and
+overview pages. Keep the single version for hosts that do not list any.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/store/modules/Operations/FirmwareStore.js |  12 ++
+ .../Operations/Firmware/FirmwareCardsBios.vue |  12 +-
+ src/views/Overview/OverviewFirmware.vue       |  14 ++-
+ .../Operations/FirmwareCardsBios.spec.js      | 113 ++++++++++++++++++
+ 4 files changed, 149 insertions(+), 2 deletions(-)
+ create mode 100644 tests/unit/views/Operations/FirmwareCardsBios.spec.js
+
+diff --git a/src/store/modules/Operations/FirmwareStore.js b/src/store/modules/Operations/FirmwareStore.js
+index 16c985d..43c7e86 100644
+--- a/src/store/modules/Operations/FirmwareStore.js
++++ b/src/store/modules/Operations/FirmwareStore.js
+@@ -12,6 +12,7 @@ const FirmwareStore = {
+   state: {
+     bmcFirmware: [],
+     biosFirmware: [],
++    hostFirmwareComponents: [],
+     bmcActiveFirmwareId: null,
+     biosActiveFirmwareId: null,
+     applyTime: null,
+@@ -19,6 +20,7 @@ const FirmwareStore = {
+     httpPushUri: null,
+   },
+   getters: {
++    hostFirmwareComponents: (state) => state.hostFirmwareComponents,
+     isSingleFileUploadEnabled: (state) => state.biosFirmware.length === 0,
+     activeBmcFirmware: (state) => {
+       return state.bmcFirmware.find(
+@@ -46,6 +48,8 @@ const FirmwareStore = {
+     setActiveBiosFirmwareId: (state, id) => (state.biosActiveFirmwareId = id),
+     setBmcFirmware: (state, firmware) => (state.bmcFirmware = firmware),
+     setBiosFirmware: (state, firmware) => (state.biosFirmware = firmware),
++    setHostFirmwareComponents: (state, components) =>
++      (state.hostFirmwareComponents = components),
+     setApplyTime: (state, applyTime) => (state.applyTime = applyTime),
+     setHttpPushUri: (state, httpPushUri) => (state.httpPushUri = httpPushUri),
+     setMultipartHttpPushUri: (state, multipartHttpPushUri) =>
+@@ -87,6 +91,7 @@ const FirmwareStore = {
+         .then((response) => {
+           const bmcFirmware = [];
+           const biosFirmware = [];
++          const hostFirmwareComponents = [];
+           response.forEach(({ data }) => {
+             const firmwareType = data?.RelatedItem?.[0]?.['@odata.id']
+               .split('/')
+@@ -94,6 +99,7 @@ const FirmwareStore = {
+             const item = {
+               version: data?.Version,
+               id: data?.Id,
++              name: data?.Name,
+               location: data?.['@odata.id'],
+               status: data?.Status?.Health,
+             };
+@@ -101,10 +107,16 @@ const FirmwareStore = {
+               bmcFirmware.push(item);
+             } else if (firmwareType === 'Bios') {
+               biosFirmware.push(item);
++            } else if (!firmwareType) {
++              // The BMC links the firmware of a device to that device. What
++              // is left are the parts of the host firmware, such as UEFI and
++              // TF-A, that the host lists in its SMBIOS type 45 records.
++              hostFirmwareComponents.push(item);
+             }
+           });
+           commit('setBmcFirmware', bmcFirmware);
+           commit('setBiosFirmware', biosFirmware);
++          commit('setHostFirmwareComponents', hostFirmwareComponents);
+         })
+         .catch((error) => {
+           console.log(error);
+diff --git a/src/views/Operations/Firmware/FirmwareCardsBios.vue b/src/views/Operations/Firmware/FirmwareCardsBios.vue
+index f9322ea..f52ab05 100644
+--- a/src/views/Operations/Firmware/FirmwareCardsBios.vue
++++ b/src/views/Operations/Firmware/FirmwareCardsBios.vue
+@@ -9,7 +9,14 @@
+               {{ $t('pageFirmware.cardTitleRunning') }}
+             </p>
+           </template>
+-          <dl class="mb-0">
++          <!-- The version of each part of the host firmware, if known -->
++          <dl v-if="components.length > 0" class="mb-0">
++            <template v-for="component in components" :key="component.id">
++              <dt>{{ component.name }}</dt>
++              <dd>{{ component.version || '--' }}</dd>
++            </template>
++          </dl>
++          <dl v-else class="mb-0">
+             <dt>{{ $t('pageFirmware.cardBodyVersion') }}</dt>
+             <dd class="mb-0">{{ runningVersion }}</dd>
+           </dl>
+@@ -25,6 +32,9 @@ import PageSection from '@/components/Global/PageSection';
+ export default {
+   components: { PageSection },
+   computed: {
++    components() {
++      return this.$store.getters['firmware/hostFirmwareComponents'];
++    },
+     running() {
+       return this.$store.getters['firmware/activeBiosFirmware'];
+     },
+diff --git a/src/views/Overview/OverviewFirmware.vue b/src/views/Overview/OverviewFirmware.vue
+index a829ba1..a1185af 100644
+--- a/src/views/Overview/OverviewFirmware.vue
++++ b/src/views/Overview/OverviewFirmware.vue
+@@ -13,7 +13,16 @@
+       <b-col sm="6">
+         <dl>
+           <dt>{{ $t('pageOverview.firmwareVersion') }}</dt>
+-          <dd>{{ dataFormatter(firmwareVersion) }}</dd>
++          <template v-if="hostFirmwareComponents.length > 0">
++            <dd
++              v-for="component in hostFirmwareComponents"
++              :key="component.id"
++              class="mb-0"
++            >
++              {{ component.name }} {{ dataFormatter(component.version) }}
++            </dd>
++          </template>
++          <dd v-else>{{ dataFormatter(firmwareVersion) }}</dd>
+         </dl>
+       </b-col>
+     </b-row>
+@@ -37,6 +46,9 @@ export default {
+       activeBmcFirmware() {
+         return this.$store.getters[`firmware/activeBmcFirmware`];
+       },
++      hostFirmwareComponents() {
++        return this.$store.getters['firmware/hostFirmwareComponents'];
++      },
+       firmwareVersion() {
+         return this.server?.firmwareVersion;
+       },
+diff --git a/tests/unit/views/Operations/FirmwareCardsBios.spec.js b/tests/unit/views/Operations/FirmwareCardsBios.spec.js
+new file mode 100644
+index 0000000..c01e0bc
+--- /dev/null
++++ b/tests/unit/views/Operations/FirmwareCardsBios.spec.js
+@@ -0,0 +1,113 @@
++import { flushPromises, mount } from '@vue/test-utils';
++import { createStore } from 'vuex';
++import { beforeEach, describe, expect, it, vi } from 'vitest';
++import api from '@/store/api';
++import FirmwareStore from '@/store/modules/Operations/FirmwareStore';
++import FirmwareCardsBios from '@/views/Operations/Firmware/FirmwareCardsBios.vue';
++import { bootstrapStubs } from '../../testUtils';
++
++vi.mock('@/store/api', () => ({
++  default: { get: vi.fn(), all: (promises) => Promise.all(promises) },
++}));
++
++const SYSTEM = '/redfish/v1/Systems/system';
++const MANAGER = '/redfish/v1/Managers/bmc';
++const INVENTORY = '/redfish/v1/UpdateService/FirmwareInventory';
++const link = (uri) => ({ '@odata.id': uri });
++const active = (id) => ({
++  Links: { ActiveSoftwareImage: link(`${INVENTORY}/${id}`) },
++});
++
++const makeStore = () =>
++  createStore({
++    modules: {
++      firmware: { ...FirmwareStore, state: () => ({ ...FirmwareStore.state }) },
++      global: {
++        namespaced: true,
++        actions: { getSystemPath: () => SYSTEM, getBmcPath: () => MANAGER },
++      },
++    },
++  });
++
++const mountCards = async (firmware) => {
++  const resources = {
++    [`${SYSTEM}/Bios`]: active('bios_active'),
++    [MANAGER]: active('1234abcd'),
++    [INVENTORY]: {
++      Members: firmware.map(({ Id }) => link(`${INVENTORY}/${Id}`)),
++    },
++  };
++  firmware.forEach((data) => (resources[`${INVENTORY}/${data.Id}`] = data));
++  api.get.mockImplementation((uri) =>
++    resources[uri]
++      ? Promise.resolve({ data: resources[uri] })
++      : Promise.reject(new Error(`404 ${uri}`)),
++  );
++  const store = makeStore();
++  await store.dispatch('firmware/getFirmwareInformation');
++  const wrapper = mount(FirmwareCardsBios, {
++    global: {
++      plugins: [store],
++      stubs: {
++        ...bootstrapStubs,
++        'b-card': { template: '<div><slot name="header" /><slot /></div>' },
++        PageSection: { template: '<div><slot /></div>' },
++      },
++    },
++  });
++  await flushPromises();
++  return { store, wrapper };
++};
++
++describe('FirmwareCardsBios.vue', () => {
++  let images;
++
++  beforeEach(() => {
++    images = [
++      {
++        Id: '1234abcd',
++        Name: 'Software Inventory',
++        RelatedItem: [link(MANAGER)],
++        Version: 'bmc-version',
++      },
++      {
++        Id: 'bios_active',
++        Name: 'Software Inventory',
++        RelatedItem: [link(`${SYSTEM}/Bios`)],
++        Version: 'TianoCore 1.0 (SYS: 2.10)',
++      },
++      {
++        Id: 'NIC_5985',
++        Name: 'Software Inventory',
++        RelatedItem: [link('/redfish/v1/Chassis/NIC')],
++        Version: 'nic-version',
++      },
++    ];
++  });
++
++  it('shows the version of each part of the host firmware', async () => {
++    const { store, wrapper } = await mountCards([
++      ...images,
++      { Id: 'TF_A', Name: 'TF-A', Version: '2.10' },
++      { Id: 'UEFI', Name: 'UEFI', Version: '1.0' },
++    ]);
++    expect(wrapper.findAll('dt').map((dt) => dt.text())).toEqual([
++      'TF-A',
++      'UEFI',
++    ]);
++    expect(wrapper.findAll('dd').map((dd) => dd.text())).toEqual([
++      '2.10',
++      '1.0',
++    ]);
++    expect(store.getters['firmware/activeBiosFirmware'].id).toBe('bios_active');
++    expect(store.getters['firmware/activeBmcFirmware'].id).toBe('1234abcd');
++  });
++
++  it('shows a single version if the parts are not known', async () => {
++    const { store, wrapper } = await mountCards(images);
++    expect(store.getters['firmware/hostFirmwareComponents']).toEqual([]);
++    expect(wrapper.findAll('dd').map((dd) => dd.text())).toEqual([
++      'TianoCore 1.0 (SYS: 2.10)',
++    ]);
++  });
++});
+-- 
+2.98.0
+
