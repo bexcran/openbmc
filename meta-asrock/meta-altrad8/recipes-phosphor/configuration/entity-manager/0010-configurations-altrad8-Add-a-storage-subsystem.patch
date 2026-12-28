@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 17:13:20 -0700
+Subject: [PATCH 10/10] configurations: altrad8: Add a storage subsystem
+
+bmcweb lists the drives of the system below a storage subsystem, and
+expects its name to be 1.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ configurations/asrock/altrad8.json | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/configurations/asrock/altrad8.json b/configurations/asrock/altrad8.json
+index 7885fc49d..5a45cd447 100644
+--- a/configurations/asrock/altrad8.json
++++ b/configurations/asrock/altrad8.json
+@@ -1220,6 +1220,14 @@
+             "temp9_Name": "DIMM E1 Temp"
+         }
+     ],
++    "Extra": [
++        {
++            "Interfaces": {
++                "xyz.openbmc_project.Inventory.Item.Storage": {}
++            },
++            "Name": "1"
++        }
++    ],
+     "Name": "ASRock ALTRAD8",
+     "Probe": "xyz.openbmc_project.FruDevice({'BOARD_PRODUCT_NAME': '(ALTRAD8UD-1L(2T)?|ALTRAD8UD2-1L2Q|Thelio Astra)', 'BOARD_MANUFACTURER': '(ASRockRack|System76)'})",
+     "Type": "Board",

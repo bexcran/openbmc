@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 17:51:03 -0700
+Subject: [PATCH] fru-device: Find devices that are powered with the host
+
+The buses are scanned again as soon as the host state changes, when a
+device that is powered together with the host may only be half awake. If
+it answers, but can't be read, its address is ignored until the service
+restarts: the host is taken to be on for good once it has been running,
+so a failure while the power goes off or comes on counts as well. A drive
+is then missing from the inventory after the host was off.
+
+Only remember failures when the host has been running for a while, forget
+them when it starts, and scan again after 30 seconds, when the devices
+had time to start. Ignore changes to other properties of the host state,
+such as the requested transition, which say nothing about the power.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ src/fru_device/fru_device.cpp |  5 ++++
+ src/fru_device/fru_device.hpp |  3 +++
+ src/fru_device/main.cpp       | 44 +++++++++++++++++++++++++++++------
+ 3 files changed, 45 insertions(+), 7 deletions(-)
+
+diff --git a/src/fru_device/fru_device.cpp b/src/fru_device/fru_device.cpp
+index 48b52def1..2e7eaa970 100644
+--- a/src/fru_device/fru_device.cpp
++++ b/src/fru_device/fru_device.cpp
+@@ -1298,6 +1298,11 @@ static void rescanBussesCallback(BusMap& busmap, FruDetails& fruDetails,
+     publishAllFrus(busmap, fruDetails, objServer);
+ }
+ 
++void clearFailedAddresses()
++{
++    failedAddresses.clear();
++}
++
+ void rescanBusses(BusMap& busmap, FruDetails& fruDetails,
+                   sdbusplus::asio::object_server& objServer)
+ {
+diff --git a/src/fru_device/fru_device.hpp b/src/fru_device/fru_device.hpp
+index 757e5a4ef..54623290b 100644
+--- a/src/fru_device/fru_device.hpp
++++ b/src/fru_device/fru_device.hpp
+@@ -45,5 +45,8 @@ int getRootBus(size_t bus);
+ bool writeFRU(uint8_t bus, uint8_t address, const std::vector<uint8_t>& fru);
+ void rescanOneBus(BusMap& busmap, uint16_t busNum, FruDetails& fruDetails,
+                   bool dbusCall, sdbusplus::asio::object_server& objServer);
++// Forget the addresses that could not be read, so that they are tried again.
++void clearFailedAddresses();
++
+ void rescanBusses(BusMap& busmap, FruDetails& fruDetails,
+                   sdbusplus::asio::object_server& objServer);
+diff --git a/src/fru_device/main.cpp b/src/fru_device/main.cpp
+index 084f967af..e27ca519d 100644
+--- a/src/fru_device/main.cpp
++++ b/src/fru_device/main.cpp
+@@ -10,12 +10,15 @@
+ #include <sys/inotify.h>
+ 
+ #include <boost/asio/posix/stream_descriptor.hpp>
++#include <boost/asio/steady_timer.hpp>
++#include <boost/system/error_code.hpp>
+ #include <phosphor-logging/lg2.hpp>
+ #include <sdbusplus/asio/connection.hpp>
+ #include <sdbusplus/asio/object_server.hpp>
+ #include <sdbusplus/bus/match.hpp>
+ 
+ #include <array>
++#include <chrono>
+ #include <cstdint>
+ #include <filesystem>
+ #include <flat_map>
+@@ -89,6 +92,12 @@ int main()
+         });
+     iface->initialize();
+ 
++    // Devices that are powered together with the host may not answer, or not
++    // return their final contents, until some time after it is running.
++    constexpr std::chrono::seconds devicePowerUpTime{30};
++    boost::asio::steady_timer powerUpTimer(io);
++    bool hostWasRunning = false;
++
+     std::function<void(sdbusplus::message_t & message)> eventHandler =
+         [&](sdbusplus::message_t& message) {
+             std::string objectName;
+@@ -97,17 +106,38 @@ int main()
+                 values;
+             message.read(objectName, values);
+             auto findState = values.find("CurrentHostState");
+-            if (findState != values.end())
++            if (findState == values.end())
+             {
+-                if (std::get<std::string>(findState->second) ==
+-                    "xyz.openbmc_project.State.Host.HostState.Running")
+-                {
+-                    fruDetails.powerIsOn = true;
+-                }
++                return;
+             }
+ 
+-            if (fruDetails.powerIsOn)
++            // While the power state changes, a device that can't be read is
++            // no reason to ignore it from then on.
++            fruDetails.powerIsOn = false;
++            powerUpTimer.cancel();
++
++            const std::string& state = std::get<std::string>(findState->second);
++            if (state == "xyz.openbmc_project.State.Host.HostState.Running")
++            {
++                hostWasRunning = true;
++                clearFailedAddresses();
++                rescanBusses(busMap, fruDetails, objServer);
++
++                powerUpTimer.expires_after(devicePowerUpTime);
++                powerUpTimer.async_wait(
++                    [&](const boost::system::error_code& ec) {
++                        if (ec)
++                        {
++                            return;
++                        }
++                        fruDetails.powerIsOn = true;
++                        rescanBusses(busMap, fruDetails, objServer);
++                    });
++            }
++            else if (state == "xyz.openbmc_project.State.Host.HostState.Off" &&
++                     hostWasRunning)
+             {
++                hostWasRunning = false;
+                 rescanBusses(busMap, fruDetails, objServer);
+             }
+         };

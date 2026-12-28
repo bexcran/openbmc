@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 17:13:20 -0700
+Subject: [PATCH 08/10] schemas: Add Inventory.Item.Drive and named Storage
+ objects
+
+Let a configuration describe a drive with its type, protocol and capacity,
+and let a board publish the storage subsystem that its drives belong to
+as a named child object.
+
+bmcweb expects the capacity as an unsigned 64-bit number.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ schemas/global.json       |  3 +++
+ schemas/openbmc-dbus.json | 34 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+)
+
+diff --git a/schemas/global.json b/schemas/global.json
+index be62d39da..6d8d5aa48 100644
+--- a/schemas/global.json
++++ b/schemas/global.json
+@@ -162,6 +162,9 @@
+                 "xyz.openbmc_project.Inventory.Item.Chassis": {
+                     "$ref": "openbmc-dbus.json#/$defs/xyz/openbmc_project/Inventory/Item/Chassis"
+                 },
++                "xyz.openbmc_project.Inventory.Item.Drive": {
++                    "$ref": "openbmc-dbus.json#/$defs/xyz/openbmc_project/Inventory/Item/Drive"
++                },
+                 "xyz.openbmc_project.Inventory.Item.NetworkInterface": {
+                     "$ref": "openbmc-dbus.json#/$defs/xyz/openbmc_project/Inventory/Item/NetworkInterface"
+                 },
+diff --git a/schemas/openbmc-dbus.json b/schemas/openbmc-dbus.json
+index 2abdff703..3cdac794b 100644
+--- a/schemas/openbmc-dbus.json
++++ b/schemas/openbmc-dbus.json
+@@ -10,6 +10,9 @@
+             "properties": {
+                 "xyz.openbmc_project.Inventory.Item.NetworkInterface": {
+                     "$ref": "#/$defs/xyz/openbmc_project/Inventory/Item/NetworkInterface"
++                },
++                "xyz.openbmc_project.Inventory.Item.Storage": {
++                    "$ref": "#/$defs/xyz/openbmc_project/Inventory/Item/Storage"
+                 }
+             }
+         },
+@@ -171,6 +174,37 @@
+                             "required": ["Type"],
+                             "type": "object"
+                         },
++                        "Drive": {
++                            "additionalProperties": false,
++                            "properties": {
++                                "Capacity": {
++                                    "description": "The capacity in bytes",
++                                    "type": "number",
++                                    "x-dbus-type": "uint64"
++                                },
++                                "Protocol": {
++                                    "enum": [
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveProtocol.SAS",
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveProtocol.SATA",
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveProtocol.NVMe",
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveProtocol.FC",
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveProtocol.eMMC",
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveProtocol.Unknown"
++                                    ],
++                                    "x-dbus-type": "string"
++                                },
++                                "Type": {
++                                    "enum": [
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveType.HDD",
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveType.SSD",
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveType.SMR",
++                                        "xyz.openbmc_project.Inventory.Item.Drive.DriveType.Unknown"
++                                    ],
++                                    "x-dbus-type": "string"
++                                }
++                            },
++                            "type": "object"
++                        },
+                         "NetworkInterface": {
+                             "additionalProperties": false,
+                             "properties": {

@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 17:13:20 -0700
+Subject: [PATCH 09/10] configurations: samsung: Add the PM9A3 960 GB drive
+
+Describe the U.2 version of the Samsung PM9A3 with 960 GB
+(MZQL2960HCJR), probed by the FRU data in its VPD EEPROM, as an NVMe
+drive. The capacity is the one in the NVMe record of the VPD, which
+fru-device does not decode.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ configurations/meson.build        |  1 +
+ configurations/samsung/pm9a3.json | 17 +++++++++++++++++
+ 2 files changed, 18 insertions(+)
+ create mode 100644 configurations/samsung/pm9a3.json
+
+diff --git a/configurations/meson.build b/configurations/meson.build
+index 044356d86..409fd2584 100644
+--- a/configurations/meson.build
++++ b/configurations/meson.build
+@@ -393,6 +393,7 @@ configs = [
+     'ocp/cx8_ocp.json',
+     'platform/nvidia/mgx_connectx8_supernic_switch_server.json',
+     'platform/nvidia/vr_c2_platform.json',
++    'samsung/pm9a3.json',
+     'samsung/pm9d3a.json',
+     'sandisk/sn862.json',
+     'solum/pssf132202a.json',
+diff --git a/configurations/samsung/pm9a3.json b/configurations/samsung/pm9a3.json
+new file mode 100644
+index 000000000..46b2962e3
+--- /dev/null
++++ b/configurations/samsung/pm9a3.json
+@@ -0,0 +1,17 @@
++{
++    "Exposes": [],
++    "Name": "Samsung PM9A3 $bus",
++    "Probe": "xyz.openbmc_project.FruDevice({'PRODUCT_PRODUCT_NAME': 'PM9A3', 'PRODUCT_MANUFACTURER': 'Samsung', 'PRODUCT_PART_NUMBER': 'MZQL2960HCJR.*'})",
++    "Type": "NVMe",
++    "xyz.openbmc_project.Inventory.Decorator.Asset": {
++        "Manufacturer": "$PRODUCT_MANUFACTURER",
++        "Model": "$PRODUCT_PRODUCT_NAME",
++        "PartNumber": "$PRODUCT_PART_NUMBER",
++        "SerialNumber": "$PRODUCT_SERIAL_NUMBER"
++    },
++    "xyz.openbmc_project.Inventory.Item.Drive": {
++        "Capacity": 960197124096,
++        "Protocol": "xyz.openbmc_project.Inventory.Item.Drive.DriveProtocol.NVMe",
++        "Type": "xyz.openbmc_project.Inventory.Item.Drive.DriveType.SSD"
++    }
++}
