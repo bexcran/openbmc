@@ -1,0 +1,35 @@
+# The fans have no presence signals: a fan is present if it turns.
+- name: FAN1
+  path: /system/chassis/motherboard/fan1
+  methods:
+    - type: tach
+      sensors:
+        - FAN1
+
+- name: FAN2
+  path: /system/chassis/motherboard/fan2
+  methods:
+    - type: tach
+      sensors:
+        - FAN2
+
+- name: FAN3
+  path: /system/chassis/motherboard/fan3
+  methods:
+    - type: tach
+      sensors:
+        - FAN3
+
+- name: FAN4
+  path: /system/chassis/motherboard/fan4
+  methods:
+    - type: tach
+      sensors:
+        - FAN4
+
+- name: FAN5
+  path: /system/chassis/motherboard/fan5
+  methods:
+    - type: tach
+      sensors:
+        - FAN5

@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rebecca Cran <rebecca@bsdio.com>
+Date: Sun, 27 Dec 2026 17:44:31 -0700
+Subject: [PATCH] fan: Report the RPM of a fan next to its percentage
+
+With redfish-allow-rotational-fans, a fan_tach sensor is a rotational
+sensor. SpeedPercent needs a percentage, so a Fan with only a tach sensor
+has no speed at all, and one with only a PWM sensor does not say how fast
+it turns. With both, neither was reported, as there is no priority.
+
+Leave the rotational sensors out when choosing the source of
+SpeedPercent, and report the speed of a fan's tach sensor as SpeedRPM.
+
+Upstream-Status: Pending
+Signed-off-by: Rebecca Cran <rebecca@bsdio.com>
+---
+ redfish-core/lib/fan.hpp           | 56 ++++++++++++++++++++++++++++--
+ test/redfish-core/lib/fan_test.cpp | 22 ++++++++++++
+ 2 files changed, 75 insertions(+), 3 deletions(-)
+
+diff --git a/redfish-core/lib/fan.hpp b/redfish-core/lib/fan.hpp
+index 8e6d745..dbcbed1 100644
+--- a/redfish-core/lib/fan.hpp
++++ b/redfish-core/lib/fan.hpp
+@@ -31,6 +31,8 @@
+ #include <sdbusplus/message/native_types.hpp>
+ #include <sdbusplus/unpack_properties.hpp>
+ 
++#include <algorithm>
++#include <cmath>
+ #include <cstddef>
+ #include <functional>
+ #include <memory>
+@@ -288,14 +290,16 @@ inline void handleGetFanSensorsProperties(
+     {
+         if (*priority == 0)
+         {
+-            if (asyncResp->res.jsonValue.contains("SpeedPercent"))
++            // SpeedPercent may already hold the SpeedRPM of a tach sensor
++            if (asyncResp->res.jsonValue.contains(
++                    "/SpeedPercent/DataSourceUri"_json_pointer))
+             {
+                 BMCWEB_LOG_WARNING(
+                     "Duplicate fan sensor with priority 0, skipping {}",
+                     fanSensorPath);
+                 return;
+             }
+-            asyncResp->res.jsonValue["SpeedPercent"] = std::move(item);
++            asyncResp->res.jsonValue["SpeedPercent"].update(item);
+         }
+         else if (*priority == 1)
+         {
+@@ -311,16 +315,62 @@ inline void handleGetFanSensorsProperties(
+     }
+ }
+ 
++inline bool isRotationalSensor(const std::string& sensorPath)
++{
++    const std::string sensorType =
++        sdbusplus::object_path(sensorPath).parent_path().filename();
++    return sensor_utils::sensors::toReadingType(sensorType) ==
++           sensor::ReadingType::Rotational;
++}
++
++inline void afterGetFanSpeedRPM(
++    const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
++    const boost::system::error_code& ec, double speed)
++{
++    if (ec)
++    {
++        if (ec.value() != boost::system::errc::io_error && ec.value() != EBADR)
++        {
++            BMCWEB_LOG_ERROR("DBUS response error {}", ec);
++            messages::internalError(asyncResp->res);
++        }
++        return;
++    }
++
++    if (std::isfinite(speed))
++    {
++        asyncResp->res.jsonValue["SpeedPercent"]["SpeedRPM"] = speed;
++    }
++}
++
+ inline void getFanSensorsProperties(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     const std::string& chassisId,
+     const std::vector<std::pair<std::string, std::string>>&
+         sensorsPathAndService)
+ {
+-    const size_t nSensors = sensorsPathAndService.size();
++    /* SpeedPercent needs a percentage, so a rotational sensor can't be its
++     * source. Report the speed of a single one as its SpeedRPM instead.
++     */
++    const auto nRotational = static_cast<size_t>(std::ranges::count_if(
++        sensorsPathAndService, [](const auto& serviceAndPath) {
++            return isRotationalSensor(serviceAndPath.second);
++        }));
++    const size_t nSensors = sensorsPathAndService.size() - nRotational;
+ 
+     for (const auto& [service, sensorPath] : sensorsPathAndService)
+     {
++        if (isRotationalSensor(sensorPath))
++        {
++            if (nRotational == 1)
++            {
++                dbus::utility::getProperty<double>(
++                    service, sensorPath, "xyz.openbmc_project.Sensor.Value",
++                    "Value", std::bind_front(afterGetFanSpeedRPM, asyncResp));
++            }
++            continue;
++        }
++
+         dbus::utility::getAllProperties(
+             service, sensorPath, "",
+             [asyncResp, chassisId, sensorPath,
+diff --git a/test/redfish-core/lib/fan_test.cpp b/test/redfish-core/lib/fan_test.cpp
+index 62e024e..83df51a 100644
+--- a/test/redfish-core/lib/fan_test.cpp
++++ b/test/redfish-core/lib/fan_test.cpp
+@@ -16,6 +16,7 @@
+ #include <nlohmann/json.hpp>
+ 
+ #include <cstddef>
++#include <limits>
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -152,6 +153,27 @@ TEST(DoFanGet, MissingChassisSetsResourceNotFound)
+               resourceNotFoundJson("Chassis", "chassis"));
+ }
+ 
++TEST(AfterGetFanSpeedRPM, AddsSpeedToExcerpt)
++{
++    auto asyncResp = std::make_shared<bmcweb::AsyncResp>();
++    asyncResp->res.jsonValue["SpeedPercent"]["Reading"] = 45.0;
++
++    afterGetFanSpeedRPM(asyncResp, boost::system::error_code{}, 772.0);
++
++    EXPECT_EQ(asyncResp->res.jsonValue["SpeedPercent"]["Reading"], 45.0);
++    EXPECT_EQ(asyncResp->res.jsonValue["SpeedPercent"]["SpeedRPM"], 772.0);
++}
++
++TEST(AfterGetFanSpeedRPM, UnknownSpeedLeavesResponseUntouched)
++{
++    auto asyncResp = std::make_shared<bmcweb::AsyncResp>();
++
++    afterGetFanSpeedRPM(asyncResp, boost::system::error_code{},
++                        std::numeric_limits<double>::quiet_NaN());
++
++    EXPECT_FALSE(asyncResp->res.jsonValue.contains("SpeedPercent"));
++}
++
+ TEST(HandleGetFanSensorsProperties, IgnoredErrorsLeaveResponseUntouched)
+ {
+     auto asyncResp = std::make_shared<bmcweb::AsyncResp>();
